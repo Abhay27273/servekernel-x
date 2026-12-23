@@ -1,0 +1,19 @@
+# STUB: funded-phase device. The research report quotes JAXBench's v6e peaks as 918 TFLOPS bf16 and
+# 1640 GB/s HBM; they stay out of the numeric fields until verified against Google's documentation.
+id: tpu_v6e
+name: Google TPU v6e (single chip)
+platform: tpu
+status: stub
+arch: v6e
+default_dtype: bf16
+supported_dtypes: [fp32, bf16, int8]
+peak_hbm_gbps: null
+peak_tflops: {}
+l2_bytes: 0
+tolerance:               # elementwise |got - ref| <= atol + rtol*|ref| against the float64 reference
+  fp32: {atol: 1.0e-5, rtol: 1.0e-4}
+  fp16: {atol: 1.0e-2, rtol: 1.0e-2}
+  bf16: {atol: 3.0e-2, rtol: 3.0e-2}
+measured: {stream_gbps: null, tflops: {}}
+source: "TODO: verify against Google Cloud TPU v6e documentation"
+verified: false

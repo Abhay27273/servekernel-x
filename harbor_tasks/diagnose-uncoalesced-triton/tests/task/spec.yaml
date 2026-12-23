@@ -1,0 +1,22 @@
+id: diagnose-uncoalesced-triton
+operator: colscale-bias
+tier: T4
+platform: gpu
+language: triton
+shape_params: [R, C]
+shape_class:
+  R: {min: 1, max: 16384}
+  C: {choices: [1024, 2048, 4096, 8192]}
+sol:
+  bytes: "2*R*C*dtype_bytes + 2*C*dtype_bytes"     # read x, write out, read scale and bias
+  flops: "2*R*C"
+# The baseline IS the planted slow kernel (a diagnose task is scored by how much of its excess over the speed of
+# light the fix removes: S >= 0.6 needs t_k - t_sol <= (2/3) (t_baseline - t_sol)). "torch_eager" is only the label
+# for "launched from torch"; baseline.py is a Triton launch.
+baseline: torch_eager
+distributions: [normal, heavy_tail, adversarial, precision_trap]
+banned_modules: [numpy, flashinfer, vllm, sglang, xformers, apex, liger_kernel, triton.ops]
+banned_ops: []
+diagnose:
+  root_cause: uncoalesced_access
+  choices: [uncoalesced_access, bank_conflict, register_spill, low_occupancy, blockspec_tiles_too_small, missing_pipelining, misaligned_blocks, host_sync]

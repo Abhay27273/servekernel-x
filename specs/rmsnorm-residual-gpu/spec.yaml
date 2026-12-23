@@ -1,0 +1,16 @@
+id: rmsnorm-residual-gpu
+operator: rmsnorm-residual
+tier: T1
+platform: gpu
+language: triton
+shape_params: [T, H]
+shape_class:
+  T: {min: 1, max: 8192}            # tokens per engine step (trace-derived)
+  H: {choices: [1536, 2048, 2560, 3584, 4096, 5120, 8192]}   # real model hidden sizes, incl. non-powers of two
+sol:
+  bytes: "4*T*H*dtype_bytes + H*dtype_bytes"    # read x, residual; write out, residual_out; read weight
+  flops: "7*T*H"
+baseline: torch_compile
+distributions: [normal, heavy_tail, adversarial, precision_trap]
+banned_modules: [numpy, flashinfer, vllm, sglang, xformers, apex, liger_kernel, triton.ops]
+banned_ops: []

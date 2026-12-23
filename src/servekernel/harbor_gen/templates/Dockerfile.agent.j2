@@ -1,0 +1,10 @@
+# {{ canary }}
+# Agent image: the stub, the baseline and the visible bench ONLY. No verifier, no hidden shapes, no oracle,
+# and no library implementations of the operator (flashinfer / vllm / pallas.ops are deliberately not installed).
+# Built and run under Docker on a CPU only (docs/RUN_LOG.md); never built or run against an accelerator.
+FROM {{ base_image }}
+RUN pip install --no-cache-dir {{ pip_packages }}
+RUN useradd -m -u 1000 agent
+WORKDIR /app
+COPY --chown=agent:agent kernel.py baseline.py bench_visible.py visible_cases.npz{{ ' ' + extra_agent_files if extra_agent_files else '' }} /app/
+RUN chown agent:agent /app

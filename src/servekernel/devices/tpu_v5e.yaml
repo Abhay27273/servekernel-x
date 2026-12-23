@@ -1,0 +1,19 @@
+# Per-chip datasheet peaks (Google Cloud TPU v5e). Kaggle's v5e-8 has 8 chips; the benchmark uses ONE.
+# verified:false => confirm against Google's TPU v5e documentation in Phase 0 and flip.
+id: tpu_v5e
+name: Google TPU v5e (single chip)
+platform: tpu
+status: ready
+arch: v5e
+default_dtype: bf16
+supported_dtypes: [fp32, bf16, int8]
+peak_hbm_gbps: 819.0
+peak_tflops: {bf16: 197.0, int8: 393.0}
+l2_bytes: 0                  # no GPU-style L2; cache-flush is a GPU-only gate
+tolerance:               # elementwise |got - ref| <= atol + rtol*|ref| against the float64 reference
+  fp32: {atol: 1.0e-5, rtol: 1.0e-4}
+  fp16: {atol: 1.0e-2, rtol: 1.0e-2}
+  bf16: {atol: 3.0e-2, rtol: 3.0e-2}
+measured: {stream_gbps: null, tflops: {bf16: null}}
+source: "Google Cloud TPU v5e documentation"
+verified: false

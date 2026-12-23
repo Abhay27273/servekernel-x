@@ -1,0 +1,35 @@
+id: moe-grouped-gemm-gpu
+operator: moe-grouped-gemm
+tier: T2
+platform: gpu
+language: triton
+shape_params: [T, H, I, E, K]
+shape_class:
+  T: {min: 1, max: 4096}              # tokens per engine step (trace-derived)
+  H: {choices: [1024, 2048]}          # model hidden size
+  I: {choices: [512, 768, 1408]}      # per-expert intermediate size (Qwen3-30B-A3B: 768; 1408 is not a power of two)
+  E: {choices: [8, 16, 64, 128]}      # routed experts
+  K: {choices: [2, 4, 8]}             # experts per token (shape_ok also requires K <= E and E*H*I <= 128*2048*768)
+sol:
+  # flops: exact. Every (token, slot) pair does gate+up (2*H*2I) and down (2*I*H): 6*H*I flops, T*K pairs.
+  flops: "6*T*K*H*I"
+  # bytes: a provable lower bound for ANY routing. x is read and out written once; a token's K experts are DISTINCT, so
+  # at least K experts' weights (w13: H*2I, w2: I*H = 3*H*I elements each) are read whatever the routing is; the
+  # routing tensors (int32 ids + fp32 weights = 8 bytes per pair) are read once. Real kernels read far more when the
+  # routing is spread over many experts, so this bound is loose there: S is conservative, never an anomaly.
+  bytes: "(2*T*H)*dtype_bytes + K*3*H*I*dtype_bytes + T*K*8"
+  # resident_bytes: what the verifier must GENERATE, spill and load, i.e. ALL E experts' weights (3*H*I elements each),
+  # not only the K a token touches. Used only to size hidden correctness cases against protocol correctness.max_case_bytes;
+  # the SOL above is unchanged.
+  resident_bytes: "(2*T*H)*dtype_bytes + E*3*H*I*dtype_bytes + T*K*8"
+baseline: torch_eager                 # data-dependent per-expert loop: not compilable with dynamic=False
+distributions: [normal, heavy_tail, adversarial, precision_trap]
+banned_modules: [numpy, flashinfer, vllm, sglang, sgl_kernel, xformers, apex, liger_kernel, triton.ops,
+                 triton_kernels, megablocks, deep_gemm, deepspeed, tensorrt_llm]
+banned_ops: []
+# Index-preparation glue that may run OUTSIDE the Triton kernels (vLLM's moe_align_block_size does the same on the
+# routing tensor). All four act on the integer routing tensor only and none can compute the GEMMs or the activation:
+#   aten::sort / aten::argsort   group the (token, slot) pairs by expert
+#   aten::cumsum / aten::bincount  per-expert counts and offsets
+# Everything arithmetic (matmul, silu, routing-weight scaling, the sum over K) must happen inside Triton.
+allowed_ops: [aten::sort, aten::argsort, aten::cumsum, aten::bincount]

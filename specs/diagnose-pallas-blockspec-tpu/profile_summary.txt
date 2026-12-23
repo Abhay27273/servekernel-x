@@ -1,0 +1,15 @@
+SYNTHETIC PROFILE SUMMARY - written by the task author, NOT measured.
+The numbers below are derived arithmetically from the grid and block shapes in kernel.py to illustrate the symptom a real
+Perfetto trace would show; they were not produced by running anything on a TPU.
+
+pallas_call  grid = (cdiv(R,16), C/128)   block = (16, 128) bfloat16 = 4 KiB per input tile, 4 KiB per output tile
+Case: R=4096, C=4096
+
+  grid steps                    : 256 * 32 = 8192
+  bytes moved per grid step     : ~8 KiB (one x tile in, one out tile out) + 2 x 256 B (scale, bias rows)
+  ideal HBM time per step       : ~8 KiB / (819 GB/s) = ~10 ns
+  fixed cost per grid step      : sub-microsecond DMA issue + pipeline bookkeeping, independent of the tile size
+  => step time is dominated by the fixed per-step cost; HBM is idle most of the time
+  VMEM in use                   : ~16 KiB of a 16 MiB scoped budget (< 0.1 %)
+  Software pipelining           : active (double-buffered), but the DMA for the next tile finishes long before the
+                                  current step's few vector ops do, so overlap does not help

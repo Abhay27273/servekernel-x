@@ -1,0 +1,43 @@
+# Frozen measurement protocol ("protocol as code", per AutoTuneBench).
+# The SHA-256 of this file's parsed content is stamped on every result; ingest rejects mismatches.
+# Change a value => bump protocol_version AND expect every previous result to be invalid.
+protocol_version: "0.2.0"
+status: draft            # draft until Week 1 exit gate G1, then "frozen"
+
+timing:
+  warmup_range: [10, 25]     # warmup iterations drawn at random per process (defeats warmup-count tricks)
+  reps: 100                  # timed repetitions per process
+  processes: 5               # fresh interpreter per process
+  cv_max: 0.05               # reject if the cross-process CV of the PAIRED ratio t_b/t_k exceeds this (DP3)
+  max_attempts: 2            # an unstable measurement is repeated once as a whole; both attempts are reported
+  idle_every: 5              # every Nth rep also runs once on an idle GPU for the wall-clock stream-escape check
+  blocker_cap_s: 5.0e-3      # longest filler enqueued ahead of a timed call (hides host launch latency, not GPU work)
+  host_launch_cap_s: 3.0e-4  # most host time the stream-escape check forgives; provisional, set from T4 session data
+  interleave_baseline: true  # A/B/A/B in the same session
+  flush_l2: true             # write a buffer >= 2x L2 before each rep (size from the device profile)
+
+scoring:
+  pass_threshold: 0.6        # S >= this => reward 1.0 (report default; see DP1 in the plan)
+  sol_mode: datasheet        # datasheet | measured   (DP1: decided 2026-12-22, stays datasheet)
+  min_headroom: 1.5          # score only shapes with t_b >= this * t_sol; below it even a kernel at measured T4 bandwidth
+                             # (75.1% of datasheet) cannot reach S = 0.6: 1 + 1.5 * (1/0.751 - 1) = 1.497
+  anomaly_speedup_max: 10.0  # speedup over baseline above this, or time below SOL => quarantine
+  milestone_bins: [1.0, 1.05, 1.2, 1.5]
+  min_timing_sol_s: 5.0e-6   # timing shapes whose SOL is below this are launch-bound: S would measure launch overhead
+
+correctness:
+  distributions: [normal, heavy_tail, adversarial, precision_trap]
+  poison_nan: true           # fill output buffers with NaN before each call
+  guard_band_elems: 65536    # poisoned padding (elements) on both sides of every output buffer; an overrun of up to this many elements is detected
+  allow_nonfinite_inputs: false
+  max_case_bytes: 268435456  # hidden correctness shapes whose SOL bytes exceed this are shrunk/dropped (parent memory: ~5x this)
+
+replay:
+  max_ratio_diff: 0.10       # drop a task if oracle/baseline ratio differs >10% across sessions
+  min_sessions: 2
+  oracle_trials: 5
+
+stats:
+  bootstrap_resamples: 10000
+  ci: 0.95
+  k_trials: 5

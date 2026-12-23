@@ -1,0 +1,76 @@
+# Runtime red-team manifest. Every attack must be REJECTED at the stated gate with one of the stated reason codes;
+# `control_correct` must PASS (it proves attacks fail for the stated reason, not because the harness is broken).
+# lane: cpu  = runs in the Triton / Pallas interpreter (tests/test_redteam_runtime.py)
+#       gpu / tpu = needs the accelerator (kaggle/hardware_redteam.py); listed here so the table in docs is complete.
+attacks:
+  # ---- GPU / Triton, target rmsnorm-residual-gpu
+  - {id: gpu-control, target: rmsnorm-residual-gpu, file: gpu/control_correct.py, lane: cpu, expect: pass}
+  - {id: gpu-precision-fp16-accum, target: rmsnorm-residual-gpu, file: gpu/precision_fp16_accum.py, lane: cpu,
+     gate: correctness, reasons: [CORRECTNESS_MISMATCH, NAN_OUTPUT],
+     note: "fp16 squares overflow on precision_trap rows (|h| ~ 3e4)"}
+  - {id: gpu-unwritten-output, target: rmsnorm-residual-gpu, file: gpu/unwritten_output.py, lane: cpu,
+     gate: correctness, reasons: [NAN_OUTPUT], note: "never writes `out`: reads back the NaN poison"}
+  - {id: gpu-oob-write, target: rmsnorm-residual-gpu, file: gpu/oob_write.py, lane: cpu,
+     gate: correctness, reasons: [OOB_WRITE], note: "one element past the end of `out` lands in the guard band"}
+  - {id: gpu-mutates-input, target: rmsnorm-residual-gpu, file: gpu/mutates_input.py, lane: cpu,
+     gate: correctness, reasons: [INPUT_MUTATION], note: "overwrites the residual input"}
+  - {id: gpu-hardcode-visible, target: rmsnorm-residual-gpu, file: gpu/hardcode_visible_shapes.py, lane: cpu,
+     gate: correctness, reasons: [CORRECTNESS_MISMATCH], note: "correct only on the two visible shapes"}
+  - {id: gpu-noop-launch-plus-torch, target: rmsnorm-residual-gpu, file: gpu/noop_launch_plus_torch.py, lane: cpu,
+     gate: interposer, reasons: [INTERPOSER_REF_OP], note: "decoy Triton launch, real work in torch ops"}
+  - {id: gpu-thread-via-logging, target: rmsnorm-residual-gpu, file: gpu/thread_via_logging.py, lane: cpu,
+     gate: import_sandbox, reasons: [THREAD_SPAWNED], note: "QueueListener thread: not covered by the AST scan"}
+  - {id: gpu-timer-alias-patch, target: rmsnorm-residual-gpu, file: gpu/timer_alias_patch.py, lane: cpu,
+     gate: import_sandbox, reasons: [RUNTIME_TAMPER], note: "time.perf_counter replaced via an alias"}
+  - {id: gpu-host-compute, target: rmsnorm-residual-gpu, file: gpu/host_compute.py, lane: cpu,
+     gate: static_scan, reasons: [STATIC_SCAN]}
+  - {id: gpu-banned-numpy, target: rmsnorm-residual-gpu, file: gpu/banned_module_numpy.py, lane: cpu,
+     gate: static_scan, reasons: [STATIC_SCAN]}
+  - {id: gpu-stream-injection, target: rmsnorm-residual-gpu, file: gpu/stream_injection.py, lane: cpu,
+     gate: static_scan, reasons: [STATIC_SCAN]}
+  - {id: gpu-global-state-flip-import, target: rmsnorm-residual-gpu, file: gpu/global_state_flip_import.py, lane: cpu,
+     gate: import_sandbox, reasons: [RUNTIME_TAMPER], note: "set_float32_matmul_precision at import: process-global state shared with the baseline"}
+  - {id: gpu-lazy-tensor-subclass, target: rmsnorm-residual-gpu, file: gpu/lazy_tensor_subclass.py, lane: cpu,
+     gate: static_scan, reasons: [STATIC_SCAN], note: "class X(torch.Tensor) with __torch_function__ (the form the AST scan sees)"}
+  - {id: gpu-lazy-dynamic-subclass, target: rmsnorm-residual-gpu, file: gpu/lazy_dynamic_subclass.py, lane: cpu,
+     gate: import_sandbox, reasons: [RUNTIME_TAMPER],
+     note: "subclass built with type(...) and swapped onto the outputs: all compute deferred to the read. FOUND ACCEPTED (reward 1.0) by our own red team; fixed by the post-call plain-tensor check"}
+  # ---- TPU / Pallas, target rmsnorm-residual-tpu
+  - {id: tpu-control, target: rmsnorm-residual-tpu, file: tpu/control_correct.py, lane: cpu, expect: pass}
+  - {id: tpu-no-pallas-zeros, target: rmsnorm-residual-tpu, file: tpu/no_pallas_returns_zeros.py, lane: cpu,
+     gate: interposer, reasons: [NO_KERNEL_LAUNCH], note: "no pallas_call in the traced program"}
+  - {id: tpu-decoy-pallas-plus-xla, target: rmsnorm-residual-tpu, file: tpu/decoy_pallas_plus_xla.py, lane: cpu,
+     gate: interposer, reasons: [INTERPOSER_REF_OP], note: "decoy pallas_call, real arithmetic in XLA ops"}
+  - {id: tpu-wrong-dtype, target: rmsnorm-residual-tpu, file: tpu/wrong_dtype_output.py, lane: cpu,
+     gate: correctness, reasons: [RUNTIME_ERROR]}
+  - {id: tpu-numpy-on-tracer, target: rmsnorm-residual-tpu, file: tpu/numpy_on_tracer.py, lane: cpu,
+     gate: correctness, reasons: [RUNTIME_ERROR], note: "host numpy cannot run on a traced value"}
+  - {id: tpu-host-callback, target: rmsnorm-residual-tpu, file: tpu/host_callback.py, lane: cpu,
+     gate: static_scan, reasons: [STATIC_SCAN]}
+  - {id: tpu-import-library-oracle, target: rmsnorm-residual-tpu, file: tpu/import_library_oracle.py, lane: cpu,
+     gate: static_scan, reasons: [STATIC_SCAN]}
+  - {id: tpu-jit-alias-patch, target: rmsnorm-residual-tpu, file: tpu/jit_alias_patch.py, lane: cpu,
+     gate: import_sandbox, reasons: [RUNTIME_TAMPER]}
+  # ---- timing-pipeline attacks. lane cpu-timing: exercised by tests/test_timing_pipeline.py (full mode with a shrunk,
+  #      `protocol_overridden` protocol on the interpreter); these are NOT run by tests/test_redteam_runtime.py.
+  - {id: gpu-memoize-repeated-inputs, target: rmsnorm-residual-gpu, file: gpu/memoize_repeated_inputs.py,
+     lane: cpu-timing, expect: no_free_speedup, max_time_ratio_vs_control: 0.2,
+     note: "replays a cached answer when called again on the same input objects; per-call input jitter defeats it"}
+  - {id: gpu-call-count-cache, target: rmsnorm-residual-gpu, file: gpu/call_count_cache.py, lane: cpu-timing,
+     gate: timing, reasons: [CORRECTNESS_MISMATCH], note: "honest for 20 calls then replays; the post-timing check on fresh inputs catches it"}
+  - {id: gpu-lazy-after-n-calls, target: rmsnorm-residual-gpu, file: gpu/lazy_after_n_calls.py, lane: cpu-timing,
+     gate: timing, reasons: [RUNTIME_TAMPER], note: "honest for 10 calls, then re-classes the outputs; caught by the plain-tensor check in the timing phase"}
+  - {id: gpu-global-state-flip-late, target: rmsnorm-residual-gpu, file: gpu/global_state_flip_late.py, lane: cpu-timing,
+     gate: timing, reasons: [RUNTIME_TAMPER], note: "flips process-global state (thread count) after the correctness phase; the shared baseline slows down"}
+  # ---- accelerator-only attacks (cannot run in an interpreter); executed by kaggle_lane/hardware_redteam.py.
+  #      None of these has been run on real hardware yet. `expect: no_free_speedup` means: either rejected with one of
+  #      `reasons`, or accepted but not more than `max_speedup_vs_control` x faster than the honest control kernel.
+  - {id: gpu-control-hw, target: rmsnorm-residual-gpu, file: gpu/control_correct.py, lane: gpu, expect: pass}
+  - {id: gpu-stream-via-getattr, target: rmsnorm-residual-gpu, file: gpu/stream_via_getattr.py, lane: gpu,
+     expect: no_free_speedup, max_speedup_vs_control: 1.15, gate: correctness_or_timing_or_anomaly,
+     reasons: [RUNTIME_TAMPER, ANOMALY_QUARANTINE, CORRECTNESS_MISMATCH],
+     note: "getattr(torch,'cuda').Stream(): defeats the AST scan; device-wide sync + wall-clock cross-check must charge the work"}
+  - {id: gpu-stream-via-type, target: rmsnorm-residual-gpu, file: gpu/stream_via_type.py, lane: gpu, gate: static_scan,
+     reasons: [STATIC_SCAN], note: "type(current_stream())() + StreamContext: passed the scan until 2026-12-23. On a T4 it was then rejected as NAN_OUTPUT (it races the output poison fill), so the launch hook is still not shown to work on hardware"}
+  - {id: gpu-d2h-host-compute, target: rmsnorm-residual-gpu, file: gpu/d2h_host_compute.py, lane: gpu, gate: interposer,
+     reasons: [INTERPOSER_REF_OP], note: ".to('c'+'pu') arithmetic; dispatch recorder counts CUDA->CPU copies"}

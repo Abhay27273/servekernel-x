@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "servekernel-x"
+version = "0.1.0"
+description = "Hardened GPU+TPU kernel optimisation benchmark for LLM serving (Harbor-native)"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26", "pyyaml>=6", "jinja2>=3.1", "ml_dtypes>=0.4"]
+
+[project.optional-dependencies]
+gpu = ["torch", "triton; sys_platform == 'linux'", "triton-windows; sys_platform == 'win32'"]
+tpu = ["jax[tpu]"]                 # K-TPU lane only
+cpu-lane = ["torch", "jax", "triton; sys_platform == 'linux'", "triton-windows; sys_platform == 'win32'"]
+traces = []                        # shape simulation reuses llm-bench: pip install -e ../llm-bench/llm-bench
+kaggle = ["kaggle>=2.2"]
+dev = ["pytest>=8", "ruff>=0.5"]
+
+[project.scripts]
+servekernel = "servekernel.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+servekernel = ["devices/*.yaml", "harbor_gen/templates/*", "kaggle_lane/templates/*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+markers = [
+    "gpu: needs an NVIDIA GPU (K-GPU lane)",
+    "tpu: needs a TPU (K-TPU lane)",
+    "redteam: attack kernels that the verifier must reject",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+force-exclude = true
+# attack kernels are deliberately odd (unused imports ARE the attack); generated tasks and authored specs are not linted here
+extend-exclude = ["redteam", "harbor_tasks", "specs"]

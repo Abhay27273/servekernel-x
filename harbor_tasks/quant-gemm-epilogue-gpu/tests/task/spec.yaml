@@ -1,0 +1,20 @@
+id: quant-gemm-epilogue-gpu
+operator: quant-gemm-epilogue
+tier: T2
+platform: gpu
+language: triton
+shape_params: [M, K, N]
+shape_class:
+  M: {min: 1, max: 4096}            # tokens per engine step (trace-derived): decode (M ~ 1..128) to prefill (M ~ 4096)
+  K: {choices: [1024, 2048, 4096]}  # input features
+  N: {choices: [1024, 2048, 4096, 11008]}   # output features; 11008 = 43 * 256 is not a multiple of 512
+sol:
+  # read x [M,K]; read int8 weights [K,N] (1 byte each); read fp32 scales [N] and bias [N]; write out [M,N].
+  # The weight is read exactly once even when the kernel re-reads it per M-tile, so this is the minimum.
+  bytes: "M*K*dtype_bytes + K*N + 4*N + N*dtype_bytes + M*N*dtype_bytes"
+  flops: "2*M*K*N"                  # matmul only (bias/scale/silu are O(M*N) and omitted: a lower bound)
+baseline: torch_compile
+distributions: [normal, heavy_tail, adversarial, precision_trap]
+banned_modules: [numpy, flashinfer, vllm, sglang, xformers, apex, liger_kernel, triton.ops, torchao, bitsandbytes,
+                 auto_gptq, awq, marlin, fbgemm_gpu]
+banned_ops: []

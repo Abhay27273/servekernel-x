@@ -1,0 +1,18 @@
+id: port-rmsnorm-triton-to-pallas
+operator: rmsnorm-residual
+tier: T3
+platform: tpu
+language: pallas
+shape_params: [T, H]
+shape_class:
+  T: {min: 1, max: 8192}
+  H: {choices: [1536, 2048, 2560, 3584, 4096, 5120, 8192]}
+sol:
+  bytes: "4*T*H*dtype_bytes + H*dtype_bytes"
+  flops: "7*T*H"
+baseline: xla_jit
+distributions: [normal, heavy_tail, adversarial, precision_trap]
+banned_modules: [triton, flashinfer, vllm, tokamax, jax.experimental.pallas.ops, jax.experimental.pallas.tpu.ops]
+banned_ops: []
+source_language: triton
+source_task: rmsnorm-residual-gpu

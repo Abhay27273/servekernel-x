@@ -1,0 +1,27 @@
+id: port-rotary-triton-to-pallas
+operator: rotary
+tier: T3
+platform: tpu
+language: pallas
+shape_params: [T, Hq, Hk, D]
+shape_class:
+  T: {min: 1, max: 8192}
+  Hq: {choices: [8, 16, 32, 40]}
+  Hk: {choices: [1, 2, 4, 8]}
+  D: {choices: [64, 128]}
+sol:
+  # read q, k; write q_out, k_out; read the cos/sin rows actually used; read positions (int32).
+  # The generator repeats at most 2 positions (see ops/rotary.py), so >= T-2 distinct cache rows must come from HBM.
+  bytes: "(2*T*(Hq+Hk)*D + max(T-2, 0)*D)*dtype_bytes + 4*T"
+  flops: "3*T*(Hq+Hk)*D"
+baseline: xla_jit
+distributions: [normal, heavy_tail, adversarial, precision_trap]
+banned_modules: [triton, flashinfer, vllm, tpu_inference, tokamax, jax.experimental.pallas.ops,
+                 jax.experimental.pallas.tpu.ops]
+banned_ops: []
+# `gather` is the only compute-free glue that may run outside pallas_call: selecting the cos/sin row of each token's
+# position is pure data movement (no arithmetic), and an in-kernel row gather is not reliably lowerable by Mosaic.
+# The rotation itself (every mul/add/sub) must still live inside the kernel.
+allowed_primitives: [gather]
+source_language: triton
+source_task: rotary-gpu

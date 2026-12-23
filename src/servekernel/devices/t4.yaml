@@ -1,0 +1,23 @@
+# Datasheet peaks (NVIDIA Tesla T4, Turing sm_75). verified:false => confirm against the vendor datasheet
+# in Phase 0 and flip. `measured` is filled by the Week-1 calibration microbenchmarks (feeds DP1).
+id: t4
+name: NVIDIA Tesla T4
+platform: gpu
+status: ready
+arch: sm_75
+default_dtype: fp16          # Turing has no bf16 tensor cores and no FP8
+supported_dtypes: [fp32, fp16, int8]
+peak_hbm_gbps: 320.0
+peak_tflops: {fp32: 8.1, fp16: 65.0, int8: 130.0}
+l2_bytes: 4194304
+tolerance:               # elementwise |got - ref| <= atol + rtol*|ref| against the float64 reference
+  fp32: {atol: 1.0e-5, rtol: 1.0e-4}
+  fp16: {atol: 1.0e-2, rtol: 1.0e-2}
+  bf16: {atol: 3.0e-2, rtol: 3.0e-2}
+# Measured on Kaggle T4 x2 (device 0), 2 separate sessions on 2026-12-22 (out/t4-calib-1b, out/t4-calib-2; docs/RUN_LOG.md):
+# fp16 copy >= 256 MiB, cross-session CV 0.14%; fp16 4096^3 torch matmul, cross-session CV 3.6% (within-session CV 6-7.5%,
+# above the 5% cap: treat the matmul number as indicative). Only read when protocol.yaml scoring.sol_mode is `measured`,
+# which is NOT the case: sol_mode stays `datasheet` until the DP1 decision is made.
+measured: {stream_gbps: 240.38, tflops: {fp16: 21.72}}
+source: "NVIDIA T4 datasheet"
+verified: false

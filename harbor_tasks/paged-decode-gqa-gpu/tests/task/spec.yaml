@@ -1,0 +1,23 @@
+id: paged-decode-gqa-gpu
+operator: paged-decode-gqa
+tier: T2
+platform: gpu
+language: triton
+shape_params: [B, L, Hkv, G, D, PS]
+shape_class:
+  B: {min: 1, max: 64}              # running decode sequences in the engine step
+  L: {min: 1, max: 131072}          # TOTAL KV tokens across the batch (sum of seq_lens); B <= L <= B*8192 (see ops/paged_decode_gqa.py)
+  Hkv: {choices: [1, 2, 4, 8]}      # KV heads (llama-3.1-8b: 8, qwen2.5-7b / qwen3-30b-a3b: 4)
+  G: {choices: [1, 4, 8]}           # GQA group size Hq / Hkv (MHA, llama-3.1-8b: 4, qwen3-30b-a3b: 8)
+  D: {choices: [64, 128]}           # head dim
+  PS: {choices: [16, 32]}           # page size in tokens
+# Bytes = the live KV tokens read once (K and V) + q read + out write + int32 seq_lens + at least L/PS int32 block-table
+# entries (sum_b ceil(len_b/PS) >= L//PS). Memory-bound: flops 4*L*Hq*D (QK^T and PV) are ~100x below the T4 fp16 roof.
+# Assumes no page deduplication: only the correctness-only `adversarial` distribution shares pages; timing inputs never do.
+sol:
+  bytes: "2*L*Hkv*D*dtype_bytes + 2*B*Hkv*G*D*dtype_bytes + 4*B + 4*(L//PS)"
+  flops: "4*L*Hkv*G*D"
+baseline: torch_eager
+distributions: [normal, heavy_tail, adversarial, precision_trap]
+banned_modules: [numpy, flashinfer, vllm, sglang, xformers, apex, liger_kernel, triton.ops, flash_attn, tensorrt_llm]
+banned_ops: []

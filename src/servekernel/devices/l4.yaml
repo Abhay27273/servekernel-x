@@ -1,0 +1,18 @@
+# STUB: funded-phase device. Numeric peaks intentionally null so nothing can score against unverified numbers.
+id: l4
+name: NVIDIA L4
+platform: gpu
+status: stub
+arch: sm_89
+default_dtype: bf16
+supported_dtypes: [fp32, bf16, fp16, fp8, int8]
+peak_hbm_gbps: null
+peak_tflops: {}
+l2_bytes: null
+tolerance:               # elementwise |got - ref| <= atol + rtol*|ref| against the float64 reference
+  fp32: {atol: 1.0e-5, rtol: 1.0e-4}
+  fp16: {atol: 1.0e-2, rtol: 1.0e-2}
+  bf16: {atol: 3.0e-2, rtol: 3.0e-2}
+measured: {stream_gbps: null, tflops: {}}
+source: "TODO: fill from NVIDIA L4 datasheet when hardware is granted"
+verified: false

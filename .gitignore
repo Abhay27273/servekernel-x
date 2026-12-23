@@ -1,0 +1,28 @@
+.venv/
+.venv-harbor/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Hidden evaluation data must never reach the public repo (plan constraint 5).
+specs/*/hidden/
+harbor_tasks/*/tests/hidden/
+# Generated binary data (~250 MB in total, rebuilt deterministically by `servekernel build-harbor`): not versioned.
+harbor_tasks/*/environment/visible_cases.npz
+# Each generated task embeds a full copy of src/ as its verifier build context (24 copies, ~2000 files): not versioned.
+harbor_tasks/*/tests/pkg/
+private/
+
+# Run outputs
+results/
+jobs/
+*.log
+
+# Local hardware / Kaggle run folders (bundles, pulled outputs)
+out/
+
+# Local secrets
+.env
+.env.*

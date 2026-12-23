@@ -1,0 +1,22 @@
+id: sampling-tpu
+operator: sampling
+tier: T2
+platform: tpu
+language: pallas
+shape_params: [B, V]
+shape_class:
+  B: {min: 1, max: 256}
+  V: {choices: [1000, 4099, 32000, 50257, 128256, 151936]}
+sol:
+  # Lower bound: the logits must be read at least once (a one-pass online sampler is the ideal) plus the per-row
+  # temperature, top_k, top_p, u (4 bytes each) in and the int32 token out. The oracle (bisection on the cutoff) streams
+  # the row 15 times (1 + 7 cutoff rounds + 1 mass + 6 index rounds for V ~ 150k), i.e. sits ~15x above this bound;
+  # whether S >= 0.6 is then reachable depends on how slow the sort-based baseline is (calibrate on hardware). The
+  # bound is deliberately not inflated to make multi-pass kernels look good.
+  bytes: "B*V*dtype_bytes + B*20"
+  flops: "2*B*V"
+baseline: xla_jit
+distributions: [normal, heavy_tail, adversarial, precision_trap]
+banned_modules: [flashinfer, vllm, tpu_inference, tokamax, jax.experimental.pallas.ops,
+                 jax.experimental.pallas.tpu.ops]
+banned_ops: []

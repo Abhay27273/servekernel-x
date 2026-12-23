@@ -1,0 +1,21 @@
+id: paged-decode-gqa-tpu
+operator: paged-decode-gqa
+tier: T2
+platform: tpu
+language: pallas
+shape_params: [B, L, Hkv, G, D, PS]
+shape_class:
+  B: {min: 1, max: 64}              # running decode sequences in the engine step
+  L: {min: 1, max: 131072}          # TOTAL KV tokens across the batch (sum of seq_lens); B <= L <= B*8192 (see ops/paged_decode_gqa.py)
+  Hkv: {choices: [1, 2, 4, 8]}      # KV heads
+  G: {choices: [1, 4, 8]}           # GQA group size Hq / Hkv
+  D: {choices: [128]}               # TPU lane width: head dims below 128 need lane padding of the whole cache (see report)
+  PS: {choices: [16, 32]}           # page size in tokens (a bf16 sublane tile is 16 rows)
+# Same bound as the GPU task (see specs/paged-decode-gqa-gpu/spec.yaml): live KV read once + q + out + int32 metadata.
+sol:
+  bytes: "2*L*Hkv*D*dtype_bytes + 2*B*Hkv*G*D*dtype_bytes + 4*B + 4*(L//PS)"
+  flops: "4*L*Hkv*G*D"
+baseline: xla_jit
+distributions: [normal, heavy_tail, adversarial, precision_trap]
+banned_modules: [flashinfer, vllm, tokamax, jax.experimental.pallas.ops, jax.experimental.pallas.tpu.ops, jax.nn.dot_product_attention]
+banned_ops: []

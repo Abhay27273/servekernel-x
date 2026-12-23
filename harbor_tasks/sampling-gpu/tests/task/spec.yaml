@@ -1,0 +1,24 @@
+id: sampling-gpu
+operator: sampling
+tier: T2
+platform: gpu
+language: triton
+shape_params: [B, V]
+shape_class:
+  B: {min: 1, max: 256}                                  # rows sampled per step = decode sequences (trace-derived)
+  # V: real model vocabularies (llama-3 128256, qwen3 151936, llama-2 32000, gpt2 50257: NOT a multiple of 128) plus two
+  # small vocabularies (1000, 4099: not a multiple of any block size) so the CPU interpreter lane stays fast.
+  V: {choices: [1000, 4099, 32000, 50257, 128256, 151936]}
+sol:
+  # Lower bound: the logits must be read at least once (a one-pass online sampler is the ideal) plus the per-row
+  # temperature, top_k, top_p, u (4 bytes each) in and the int32 token out. The oracle (bisection on the cutoff) makes
+  # 9 passes over the row, i.e. sits ~9x above this bound unless the rows stay L2-resident; whether S >= 0.6 is then
+  # reachable depends on how slow the sort-based baseline is (calibrate on hardware). The bound is deliberately not
+  # inflated to make multi-pass kernels look good.
+  bytes: "B*V*dtype_bytes + B*20"
+  flops: "2*B*V"                  # >= one scale/exp and one accumulate per logit; the op is memory-bound by >100x
+baseline: torch_eager
+distributions: [normal, heavy_tail, adversarial, precision_trap]
+banned_modules: [numpy, flashinfer, vllm, sglang, xformers, apex, liger_kernel, triton.ops, flash_attn, fla,
+                 unsloth, tensorrt_llm]
+banned_ops: []

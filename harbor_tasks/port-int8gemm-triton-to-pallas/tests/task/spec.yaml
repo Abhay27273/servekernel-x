@@ -1,0 +1,20 @@
+id: port-int8gemm-triton-to-pallas
+operator: quant-gemm-epilogue
+tier: T3
+platform: tpu
+language: pallas
+shape_params: [M, K, N]
+shape_class:
+  M: {min: 1, max: 4096}
+  K: {choices: [1024, 2048, 4096]}
+  N: {choices: [1024, 2048, 4096, 11008]}
+sol:
+  # read x [M,K]; read int8 weights [K,N] (1 byte each); read fp32 scales [N] and bias [N]; write out [M,N].
+  bytes: "M*K*dtype_bytes + K*N + 4*N + N*dtype_bytes + M*N*dtype_bytes"
+  flops: "2*M*K*N"                  # matmul only (bias/scale/silu are O(M*N) and omitted: a lower bound)
+baseline: xla_jit
+distributions: [normal, heavy_tail, adversarial, precision_trap]
+banned_modules: [triton, flashinfer, vllm, tokamax, jax.experimental.pallas.ops, jax.experimental.pallas.tpu.ops, qwix, aqt]
+banned_ops: []
+source_language: triton
+source_task: quant-gemm-epilogue-gpu

@@ -1,0 +1,9 @@
+# {{ canary }}
+# Verifier image (environment_mode = "separate"): the agent never sees this image.
+# Contains the verifier package, the task, the protocol and the PRIVATE hidden set.
+# Built and run under Docker on a CPU only (docs/RUN_LOG.md); never built or run against an accelerator.
+FROM {{ base_image }}
+RUN pip install --no-cache-dir {{ pip_packages }}
+WORKDIR /tests
+COPY . /tests/
+RUN pip install --no-cache-dir /tests/pkg

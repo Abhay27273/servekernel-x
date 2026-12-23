@@ -1,0 +1,17 @@
+id: silu-and-mul-tpu
+operator: silu-and-mul
+tier: T1
+platform: tpu
+language: pallas
+shape_params: [T, I]
+shape_class:
+  T: {min: 1, max: 8192}
+  I: {choices: [1408, 2048, 5632, 11008, 14336, 18944]}
+sol:
+  bytes: "3*T*I*dtype_bytes"
+  flops: "6*T*I"
+baseline: xla_jit
+distributions: [normal, heavy_tail, adversarial, precision_trap]
+banned_modules: [flashinfer, vllm, tpu_inference, tokamax, jax.experimental.pallas.ops,
+                 jax.experimental.pallas.tpu.ops]
+banned_ops: []

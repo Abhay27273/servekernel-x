@@ -1,0 +1,21 @@
+id: rotary-gpu
+operator: rotary
+tier: T1
+platform: gpu
+language: triton
+shape_params: [T, Hq, Hk, D]
+shape_class:
+  T: {min: 1, max: 8192}            # tokens per engine step (trace-derived)
+  Hq: {choices: [8, 16, 32, 40]}    # query heads (a model's heads / tensor-parallel degree)
+  Hk: {choices: [1, 2, 4, 8]}       # kv heads: MQA (1) ... GQA; the operator requires Hk <= Hq and Hq % Hk == 0
+  D: {choices: [64, 128]}           # head dim
+sol:
+  # read q, k; write q_out, k_out; read the cos/sin rows actually used; read positions (int32).
+  # The generator repeats at most 2 positions (see ops/rotary.py), so >= T-2 distinct cache rows must come from HBM.
+  bytes: "(2*T*(Hq+Hk)*D + max(T-2, 0)*D)*dtype_bytes + 4*T"
+  flops: "3*T*(Hq+Hk)*D"            # 4 mul + 2 add per rotated pair = 3 flops per element
+baseline: torch_compile
+distributions: [normal, heavy_tail, adversarial, precision_trap]
+banned_modules: [numpy, flashinfer, vllm, sglang, xformers, apex, liger_kernel, triton.ops, flash_attn, fla,
+                 unsloth, tensorrt_llm]
+banned_ops: []

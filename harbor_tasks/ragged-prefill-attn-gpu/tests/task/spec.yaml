@@ -1,0 +1,29 @@
+id: ragged-prefill-attn-gpu
+operator: ragged-prefill-attn
+tier: T2
+platform: gpu
+language: triton
+shape_params: [N, B, Hkv, G, D]
+shape_class:
+  N: {min: 1, max: 8192}            # total packed tokens (sum of the B sequence lengths)
+  B: {min: 1, max: 32}              # sequences in the batch (operator constraint: B <= N)
+  Hkv: {choices: [1, 2, 4, 8]}      # kv heads
+  G: {choices: [1, 4, 8]}           # query heads per kv head (Hq = Hkv * G)
+  D: {choices: [64, 128]}           # head dim
+sol:
+  # q and out once (N*Hq*D each), k and v once (N*Hkv*D each), cu_seqlens once (int32, B+1). Hq = Hkv*G.
+  bytes: "2*N*Hkv*G*D*dtype_bytes + 2*N*Hkv*D*dtype_bytes + 4*(B+1)"
+  # Causal flops for sequence s of length L_s: QK^T and PV each cost 2*D flops per (query, key) pair per query head and
+  # there are L_s*(L_s+1)/2 causal pairs, so  flops = sum_s 4*Hq*D*L_s*(L_s+1)/2 = 2*Hq*D*sum_s L_s*(L_s+1).
+  # The lengths are NOT shape params (they come from the seed), so the bound must hold for ANY partition of N into B
+  # parts: sum_s L_s*(L_s+1) >= sum_s L_s^2 >= (sum_s L_s)^2 / B = N^2 / B  (Cauchy-Schwarz / convexity; equality only
+  # for B equal sequences, and the dropped +L_s terms make it strictly smaller than the real count).
+  # => flops >= 2*Hq*D*N^2/B, a valid lower bound for every input the generator can produce.
+  # Roofline: COMPUTE-bound for large N / small B on T4 (fp16 tensor cores, 65 TFLOPS datasheet) and memory-bound
+  # otherwise. Real FlashAttention-style kernels reach only a fraction of the datasheet peak on a 70 W T4, so the
+  # oracle's S is limited by the compute leg of this bound, not by a bad kernel.
+  flops: "2*Hkv*G*D*N*N/B"
+baseline: torch_eager
+distributions: [normal, heavy_tail, adversarial, precision_trap]
+banned_modules: [numpy, flashinfer, vllm, sglang, xformers, apex, liger_kernel, triton.ops, flash_attn, torch.nn.attention]
+banned_ops: []

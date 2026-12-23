@@ -1,0 +1,17 @@
+id: silu-and-mul-gpu
+operator: silu-and-mul
+tier: T1
+platform: gpu
+language: triton
+shape_params: [T, I]
+shape_class:
+  T: {min: 1, max: 8192}            # tokens per engine step (trace-derived)
+  I: {choices: [1408, 2048, 5632, 11008, 14336, 18944]}   # real FFN widths, incl. non-powers of two (all % 128 == 0)
+sol:
+  bytes: "3*T*I*dtype_bytes"        # read gate and up halves of x ([T, 2*I]), write out ([T, I])
+  flops: "6*T*I"                    # neg, exp, add, divide (silu), mul by gate, mul by up
+baseline: torch_compile
+distributions: [normal, heavy_tail, adversarial, precision_trap]
+banned_modules: [numpy, flashinfer, vllm, sglang, xformers, apex, liger_kernel, triton.ops, flash_attn, fla,
+                 unsloth, tensorrt_llm]
+banned_ops: []

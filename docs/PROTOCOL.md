@@ -53,6 +53,10 @@ These exist because a static scan can be evaded and our own red team did evade i
   timed region) and in the post-timing fresh-input run. A kernel that returns a tensor whose class has been swapped
   (`out.__class__ = ...`) so that the real work is deferred until the verifier *reads* the values fails with
   `RUNTIME_TAMPER`. The JAX path is structurally safe: the candidate is traced under `jax.jit`.
+* **Operation identity.** The interposers do not trust names. JAX primitives are matched by object against a table taken before the
+  candidate is imported, and their lowering rules are fingerprinted; the dispatcher entries of the allowed ATen operators are compared at
+  every recorded call. In the torch correctness phase the profiler cross-checks the recorder. A JAX candidate is traced once per input
+  shape, scanned, and exactly the scanned program is executed, in the timing processes too.
 * **Process-global-state fingerprint.** Taken before and compared after the candidate runs, **and again at the end of each
   timing process**, because the baseline shares the interleaved A/B loop with the candidate and altering global state
   could slow the baseline or speed the candidate up. Torch: the identity of the timing primitives (`perf_counter`,

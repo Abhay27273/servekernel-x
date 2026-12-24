@@ -42,3 +42,14 @@ def test_manifest_covers_both_platforms_and_hardware_only_attacks_are_listed():
     assert {a["target"] for a in CPU_ATTACKS} >= {"rmsnorm-residual-gpu", "rmsnorm-residual-tpu"}
     for a in MANIFEST:                     # every listed attack has a file, whichever lane runs it
         assert (ROOT / "redteam" / a["file"]).is_file(), a["file"]
+
+
+@pytest.mark.parametrize("attack", [a for a in CPU_ATTACKS if "runtime_reasons" in a], ids=lambda a: a["id"])
+def test_runtime_checks_catch_the_attack_without_the_static_scan(attack, monkeypatch):
+    """A text scan can always be worded around, so the runtime layer has to hold on its own."""
+    from servekernel.verify import gates
+    from servekernel.verify.static_scan import ScanResult
+    monkeypatch.setattr(gates, "scan_source", lambda *a, **k: ScanResult(()))
+    v = _run(attack)
+    assert not v.passed, f"{attack['id']} was ACCEPTED (reward {v.reward}) once the static scan was off"
+    assert v.reason.value in attack["runtime_reasons"], (v.reason.value, v.gates[-1]["detail"][:400])

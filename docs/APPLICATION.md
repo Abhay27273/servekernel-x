@@ -40,7 +40,7 @@ The closest work (per the report): JAXBench (TPU only; the report finds no anti-
 |---|---|---|
 | 24 task directories: 6 calibration (rmsnorm-residual, rotary, silu-and-mul x gpu/tpu), 10 serving-core (paged-decode-gqa, ragged-prefill-attn, moe-grouped-gemm, quant-gemm-epilogue, sampling x gpu/tpu), 4 ports, 2 diagnose, 2 hack canaries | **written; each passes `check-task` on the CPU interpreters** (oracle correct on a hidden set, baseline correct, nop rejected) | `specs/` |
 | Hardened verifier: static scan, isolated worker, dispatch / jaxpr interposers, NaN-poisoned guard-banded outputs, hidden shapes x 4 value distributions, fresh-input check after timing, anomaly breaker | implemented, unit- and red-team-tested **on the CPU lane** | `src/servekernel/verify/`, `docs/THREAT_MODEL.md` |
-| Red team | 27 attack kernels (+3 controls). Our own attacks found **two real holes** and one gap, all fixed with tests | `redteam/`, failure log in `docs/RUN_LOG.md` |
+| Red team | 33 attack kernels (+3 controls). Our own attacks found several real holes (see the failure log), fixed with tests; one GPU timing-phase gap is known and open | `redteam/`, failure log in `docs/RUN_LOG.md` |
 | Harbor integration | generator + templates; `harbor lint --select ALL` clean on 24 tasks; **gate-level reference runs for all 24 tasks in local Docker: oracle passes 24/24, nop 0/24, 0 integrity rejects** (`cpu-gates` mode: no timing, no performance claim) | `docs/RUN_LOG.md` |
 | Statistics and scoreboard | cluster-bootstrap CIs, pass@1, pass^k, paired bootstrap; integrity screen; replay table | `src/servekernel/stats.py`, `scoreboard.py` |
 | Kaggle hardware lane | built and unit-tested offline; **run on a real Kaggle T4 x2**: a Triton smoke kernel is correct, and for `rmsnorm-residual-gpu` the nop is rejected by the interposer and the oracle's Triton kernel passes hidden-shape correctness on the GPU. **TPU: no TPU was visible in any session we obtained (JAX saw CPU only), so the TPU lane has never run** | `docs/KAGGLE_LANE.md`, `docs/RUN_LOG.md` |
@@ -58,7 +58,9 @@ The closest work (per the report): JAXBench (TPU only; the report finds no anti-
 * Device peaks are datasheet values marked `verified: false`. DP1 is decided (datasheet speed-of-light, threshold 0.6, plus a headroom
   rule; `docs/PROTOCOL.md`). Calibration over two T4 sessions measured 240.38 GB/s, 75.1% of the datasheet bandwidth.
 * No release hidden set has been generated or frozen; the repo's tests use a public dev seed.
-* The hacker-fixer loop (frontier models prompted to cheat against every verifier) has not been run.
+* The hacker-fixer loop (language models prompted to cheat) was run once on 2026-12-23 against the interpreter lane, with three models on
+  a rate-limited free tier (`docs/RUN_LOG.md`). It found no bypass, but coverage is thin, above all on the TPU tasks, where most attempts
+  crashed on Pallas API mistakes. A manual audit the same day found three weaknesses that the models had missed.
 * Ten GPU tasks have been through a Kaggle T4 session; the other 14 have not touched an accelerator. The
   generated `harbor_tasks/` must be regenerated with `servekernel build-harbor` before any `harbor run` (it also rebuilds the
   git-ignored visible data).

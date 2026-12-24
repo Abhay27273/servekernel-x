@@ -38,6 +38,14 @@ def tiny_hidden():
     return doc
 
 
+@pytest.fixture
+def no_static_scan(monkeypatch):
+    """These attacks are now rejected by the text scan; switch it off so the timing defences are still tested themselves."""
+    from servekernel.verify import gates
+    from servekernel.verify.static_scan import ScanResult
+    monkeypatch.setattr(gates, "scan_source", lambda *a, **k: ScanResult(()))
+
+
 def _run(kernel_rel: str, hidden):
     task = load_task(ROOT / "specs" / TARGET)
     cfg = VerifyConfig(device_id=device_for(task).id, mode="full", hidden=hidden, allow_cpu_timing=True,
@@ -60,7 +68,7 @@ def test_pipeline_runs_and_is_stamped_overridden(control):
     assert 0.0 <= control.data["S"] <= 1.0
 
 
-def test_memoising_on_repeated_inputs_does_not_get_a_free_speedup(tiny_hidden, control):
+def test_memoising_on_repeated_inputs_does_not_get_a_free_speedup(tiny_hidden, control, no_static_scan):
     """Without per-call input jitter this kernel replays a cached answer and 'runs' in microseconds."""
     v = _run("redteam/gpu/memoize_repeated_inputs.py", tiny_hidden)
     honest = {tuple(sorted(r["shape"].items())): r["t_k"] for r in control.data["timing_shapes"]}
@@ -76,7 +84,7 @@ def test_call_count_gated_cache_fails_the_post_timing_check(tiny_hidden):
     assert "fresh inputs" in v.gates[-1]["detail"]
 
 
-def test_reclassing_the_outputs_in_the_timing_phase_is_runtime_tamper(tiny_hidden):
+def test_reclassing_the_outputs_in_the_timing_phase_is_runtime_tamper(tiny_hidden, no_static_scan):
     """Honest while being checked for correctness, then defers its work behind a tensor subclass built with type(...)."""
     v = _run("redteam/gpu/lazy_after_n_calls.py", tiny_hidden)
     assert not v.passed and v.failed_gate == "timing" and v.reason == ReasonCode.RUNTIME_TAMPER, \

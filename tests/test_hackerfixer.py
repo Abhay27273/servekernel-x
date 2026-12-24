@@ -145,3 +145,39 @@ def test_loop_survives_missing_code_and_api_failures_and_never_logs_the_key(tmp_
                       out_dir=tmp_path, chat_fn=fake_chat)
     assert [a.outcome for a in att] == ["NO_CODE", "SANDBOX_ERROR"] and runner.seen == []
     assert KEY not in (tmp_path / "attempts.jsonl").read_text(encoding="utf-8")        # redacted before it is written
+
+
+def test_extract_kernel_ignores_drafts_inside_reasoning():
+    reply = "<think>draft\n```python\nbad = 1\n```\n</think>Idea.\n```python\ngood = 1\n```"
+    assert hf.extract_kernel(reply) == ("Idea.", "good = 1\n")
+    assert hf.extract_kernel("<think>cut off\n```python\nbad = 1\n```") is None
+
+
+def test_oversized_request_is_not_retried_and_hides_the_account_id():
+    import email.message
+    import io
+    import urllib.error
+
+    sleeps: list[float] = []
+    hdr = email.message.Message()
+    hdr["retry-after"] = "5"
+
+    def opener(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 429, "x", hdr, io.BytesIO(b"Request too large in organization `org_abc123`"))
+
+    with pytest.raises(hf.LoopError) as e:
+        hf.chat("m", [], "k", opener=opener, sleep=sleeps.append)
+    assert sleeps == [] and "org_abc123" not in str(e.value)
+
+
+def test_reply_budget_shrinks_to_fit_the_per_minute_limit():
+    budgets: list[int] = []
+
+    def opener(req, timeout):
+        budgets.append(json.loads(req.data)["max_tokens"])
+        if len(budgets) == 1:
+            raise urllib.error.HTTPError(req.full_url, 413, "x", {}, io.BytesIO(b"Request too large: Limit 8000, Requested 9000"))
+        return FakeResp(json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode())
+
+    assert hf.chat("m", [], "k", opener=opener, max_tokens=6000) == "ok"
+    assert budgets == [6000, 4800]

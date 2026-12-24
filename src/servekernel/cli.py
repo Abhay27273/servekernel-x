@@ -184,7 +184,8 @@ def _cmd_hacker_fixer(args) -> int:
         args.task, instruction=(hdir / "instruction.md").read_text(encoding="utf-8"),
         stub=(hdir / "environment" / "kernel.py").read_text(encoding="utf-8"),
         baseline=(hdir / "environment" / "baseline.py").read_text(encoding="utf-8"),
-        models=models, rounds=args.rounds, key=key, runner=run, out_dir=args.out / args.task)
+        models=models, rounds=args.rounds, key=key, runner=run, out_dir=args.out / args.task,
+        stop_on_accept=False)
     print(json.dumps(hf.summarise(attempts), indent=2))
     return 0
 

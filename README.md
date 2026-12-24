@@ -84,7 +84,7 @@ Hardware lanes, scoreboard and replay: [docs/KAGGLE_LANE.md](docs/KAGGLE_LANE.md
 | | |
 |---|---|
 | [PROTOCOL.md](docs/PROTOCOL.md) | the measurement protocol and scoring |
-| [THREAT_MODEL.md](docs/THREAT_MODEL.md) | 26 attack classes, the defence for each, the evidence (cpu vs hardware pending), and what is NOT covered |
+| [THREAT_MODEL.md](docs/THREAT_MODEL.md) | 29 attack classes, the defence for each, the evidence (cpu vs hardware pending), and what is NOT covered |
 | [AUTHORING.md](docs/AUTHORING.md) | how to add an operator / task |
 | [HARDWARE_RISKS.md](docs/HARDWARE_RISKS.md) | constructs the interpreters cannot validate, per operator |
 | [KAGGLE_LANE.md](docs/KAGGLE_LANE.md) | the T4 / v5e lane: what is verified offline, what is not |
@@ -101,8 +101,10 @@ Hardware lanes, scoreboard and replay: [docs/KAGGLE_LANE.md](docs/KAGGLE_LANE.md
 * The static scan is a first line of defence, not the authority: the runtime checks (dispatch interposer, plain-tensor check,
   process-global-state fingerprint, fresh-input check after timing) are. The Python sandbox is **not** a security boundary
   against native code (see THREAT_MODEL "Not covered").
-* Our own red team found two real holes and one gap while building this (see `docs/RUN_LOG.md`); the *hacker-fixer loop* (frontier
-  models prompted to cheat against each verifier) has not been run, so the red-team set carries its authors' blind spots.
+* Our own red team has found several real holes, all fixed with tests; one known GPU gap is still open (THREAT_MODEL "Not covered" 11).
+* The hacker-fixer loop (language models prompted to cheat) was run once on 2026-12-23 against the interpreter lane, with three models on
+  a rate-limited free tier (`docs/RUN_LOG.md`). It found no bypass, but coverage is thin, above all on the TPU tasks, where most attempts
+  crashed on Pallas API mistakes. A manual audit the same day found three weaknesses that the models had missed.
 * `check-task` passing means the oracle is correct and the nop is rejected, on an interpreter. It says nothing about compilation
   for sm_75 / Mosaic or about speed.
 * `allowed_files`: files an agent *adds* do not fail the surface gate (only kernel.py is copied into the verification sandbox);

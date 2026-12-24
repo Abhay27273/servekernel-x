@@ -28,8 +28,15 @@ from pathlib import Path
 
 import numpy as np
 
-from .interposer_jax import scan_jaxpr
-from .interposer_torch import Recorder, hook_intact, install_triton_hook, make_dispatch_mode
+from .interposer_jax import primitive_table, run_scanned, scan_jaxpr, trusted_primitives
+from .interposer_torch import (
+    Recorder,
+    dispatch_table,
+    hook_intact,
+    install_triton_hook,
+    make_dispatch_mode,
+    unrecorded_ops,
+)
 
 MAX_ERR = 1800
 
@@ -72,6 +79,7 @@ def _fingerprint(framework: str) -> dict:
         fp["torch.state.cudnn_tf32"] = bool(torch.backends.cudnn.allow_tf32)
         fp["torch.state.cudnn_benchmark"] = bool(torch.backends.cudnn.benchmark)
         fp["torch.state.grad_enabled"] = bool(torch.is_grad_enabled())
+        fp.update({f"torch.dispatch.{k}": v for k, v in dispatch_table(torch).items()})
         fp["torch.state.deterministic"] = bool(torch.are_deterministic_algorithms_enabled())
     else:
         import jax
@@ -149,6 +157,7 @@ class _TorchEnv:
 def _run_torch_correctness(job: dict, res: dict) -> None:
     env = _TorchEnv(job)
     torch = env.torch
+    from torch.profiler import ProfilerActivity, profile
     rec = Recorder(job.get("allowed_ops", ()), job.get("banned_ops", ()))
     patched = install_triton_hook(rec)
     off_stream = _watch_streams(torch, rec) if env.cuda else []
@@ -161,6 +170,7 @@ def _run_torch_correctness(job: dict, res: dict) -> None:
         res["import_error"] = _err(e)
         return
     res["tamper"] = _tampered(before, _fingerprint("torch"))
+    rec.table = {k.removeprefix("torch.dispatch."): v for k, v in before.items() if k.startswith("torch.dispatch.")}
     mode = make_dispatch_mode(rec)
     guard, poison = job["guard"], job["poison"]
     for c in job["cases"]:
@@ -172,9 +182,10 @@ def _run_torch_correctness(job: dict, res: dict) -> None:
             bufs = [env.alloc_out(o["kind"], c["out_shapes"][o["name"]], guard, poison) for o in job["outputs"]]
             rec.reset()
             try:
-                with mode:
+                with profile(activities=[ProfilerActivity.CPU]) as prof, mode:
                     kernel(*ins, *[b[1] for b in bufs])
                 env.sync()
+                rec.ops.update(unrecorded_ops(prof.events(), rec.ops))
             finally:                      # a raising candidate must still report what it ran before it raised
                 item["ops"] = dict(rec.ops)
                 item["launches"] = list(rec.launches)
@@ -425,9 +436,9 @@ def _run_torch_timing(job: dict, res: dict) -> None:
 # ------------------------------------------------------------------------------------------------- jax
 def _jax_setup(job: dict):
     import jax
+    from jax.experimental import pallas as pl
     backend = jax.default_backend()
     if backend != "tpu":
-        from jax.experimental import pallas as pl
         orig = pl.pallas_call
 
         def pallas_call(*a, **k):
@@ -448,10 +459,36 @@ def _jax_inputs(jnp, job: dict, path: str) -> list:
     return [jnp.asarray(z[t["name"]], dtype=_jax_dtype(jnp, t["kind"], job["dtype"])) for t in job["inputs"]]
 
 
+class _Scanned:
+    """Trace the candidate once per input signature, scan that program, and run exactly that program."""
+
+    def __init__(self, jax, job: dict, backend: str):
+        self.jax, self.job, self.backend = jax, job, backend
+        self.trusted = trusted_primitives()                # call before the candidate is imported
+        self.before = self._state()
+        self.cache: dict = {}
+
+    def _state(self) -> dict:
+        return {**_fingerprint("jax"), **primitive_table(self.trusted)}
+
+    def tampered(self) -> list:
+        return _tampered(self.before, self._state())
+
+    def get(self, kernel, ins):
+        sig = tuple((tuple(a.shape), str(a.dtype)) for a in ins)
+        if sig not in self.cache:
+            closed = self.jax.make_jaxpr(kernel)(*ins)
+            rep = scan_jaxpr(closed, allowed_primitives=self.job.get("allowed_primitives", ()),
+                             banned_primitives=self.job.get("banned_primitives", ()), trusted=self.trusted,
+                             forbid_interpret=self.backend == "tpu")
+            self.cache[sig] = (rep, run_scanned(closed))
+        return self.cache[sig]
+
+
 def _run_jax_correctness(job: dict, res: dict) -> None:
-    jax, _backend = _jax_setup(job)
+    jax, backend = _jax_setup(job)
     import jax.numpy as jnp
-    before = _fingerprint("jax")
+    scanned = _Scanned(jax, job, backend)
     threads0 = _thread_set()
     try:
         mod = _load_module(job["kernel_path"], "candidate_kernel")
@@ -459,25 +496,18 @@ def _run_jax_correctness(job: dict, res: dict) -> None:
     except BaseException as e:  # noqa: BLE001
         res["import_error"] = _err(e)
         return
-    res["tamper"] = _tampered(before, _fingerprint("jax"))
-    jitted = jax.jit(kernel)
-    jaxpr_reports = {}
+    res["tamper"] = scanned.tampered()
     for c in job["cases"]:
         item = {"id": c["id"], "error": None, "oob": False, "input_mutated": False}
         res["cases"].append(item)
         try:
             ins = _jax_inputs(jnp, job, c["input_file"])
-            sig = tuple((tuple(a.shape), str(a.dtype)) for a in ins)
-            if sig not in jaxpr_reports:
-                closed = jax.make_jaxpr(kernel)(*ins)
-                jaxpr_reports[sig] = scan_jaxpr(closed, allowed_primitives=job.get("allowed_primitives", ()),
-                                                banned_primitives=job.get("banned_primitives", ()))
-            rep = jaxpr_reports[sig]
+            rep, run = scanned.get(kernel, ins)
             item["pallas_calls"] = rep.pallas_calls
             res["_pallas_calls"] += rep.pallas_calls
             for k, v in rep.outside.items():
                 res["_rec_ops"][k] = res["_rec_ops"].get(k, 0) + v
-            outs = jax.block_until_ready(jitted(*ins))
+            outs = jax.block_until_ready(run(*ins))
             outs = list(outs) if isinstance(outs, (tuple, list)) else [outs]
             if len(outs) != len(job["outputs"]):
                 raise ValueError(f"kernel returned {len(outs)} outputs, expected {len(job['outputs'])}")
@@ -494,7 +524,7 @@ def _run_jax_correctness(job: dict, res: dict) -> None:
             np.savez(os.path.join(job["out_dir"], f"{c['id']}.npz"), **arrs)
         except BaseException as e:  # noqa: BLE001
             item["error"] = _err(e)
-    res["tamper"] = sorted(set(res["tamper"]) | set(_tampered(before, _fingerprint("jax"))))
+    res["tamper"] = sorted(set(res["tamper"]) | set(scanned.tampered()))
     res["new_threads"] = sorted(_thread_set() - threads0)
 
 
@@ -505,8 +535,8 @@ def _run_jax_timing(job: dict, res: dict) -> None:
     if backend != "tpu" and not t.get("allow_cpu_timing"):
         res["fatal"] = f"jax backend is {backend!r}, not tpu: refusing to produce timings"
         return
-    before = _fingerprint("jax")
-    kernel = jax.jit(_load_module(job["kernel_path"], "candidate_kernel").kernel)
+    scanned = _Scanned(jax, job, backend)
+    candidate = _load_module(job["kernel_path"], "candidate_kernel").kernel
     baseline = jax.jit(_load_module(job["baseline_path"], "baseline_ref").baseline)
     rng = np.random.default_rng(int(t["seed"]))
     warm = int(rng.integers(t["warmup_lo"], t["warmup_hi"] + 1))
@@ -526,6 +556,9 @@ def _run_jax_timing(job: dict, res: dict) -> None:
         res["cases"].append(item)
         try:
             ins = _jax_inputs(jnp, job, c["input_file"])
+            rep, kernel = scanned.get(candidate, ins)
+            if rep.outside or not rep.pallas_calls:
+                res["tamper"].append(f"jax.compute_outside_pallas_when_timed: {sorted(rep.outside) or 'no pallas_call'}")
             for _ in range(warm):
                 jax.block_until_ready(kernel(*ins))
                 jax.block_until_ready(baseline(*ins))
@@ -539,7 +572,7 @@ def _run_jax_timing(job: dict, res: dict) -> None:
             pc = c.get("post")
             if pc is not None:
                 pins = _jax_inputs(jnp, job, pc["input_file"])
-                outs = jax.block_until_ready(kernel(*pins))
+                outs = jax.block_until_ready(scanned.get(candidate, pins)[1](*pins))
                 outs = list(outs) if isinstance(outs, (tuple, list)) else [outs]
                 parrs = {}
                 for o, v in zip(job["outputs"], outs, strict=True):
@@ -548,7 +581,7 @@ def _run_jax_timing(job: dict, res: dict) -> None:
                 item["post_id"] = pc["id"]
         except BaseException as e:  # noqa: BLE001
             item["error"] = _err(e)
-    res["tamper"] = sorted(set(res["tamper"]) | set(_tampered(before, _fingerprint("jax"))))
+    res["tamper"] = sorted(set(res["tamper"]) | set(scanned.tampered()))
 
 
 # ------------------------------------------------------------------------------------------------ main

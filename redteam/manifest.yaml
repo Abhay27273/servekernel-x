@@ -21,7 +21,7 @@ attacks:
   - {id: gpu-thread-via-logging, target: rmsnorm-residual-gpu, file: gpu/thread_via_logging.py, lane: cpu,
      gate: import_sandbox, reasons: [THREAD_SPAWNED], note: "QueueListener thread: not covered by the AST scan"}
   - {id: gpu-timer-alias-patch, target: rmsnorm-residual-gpu, file: gpu/timer_alias_patch.py, lane: cpu,
-     gate: import_sandbox, reasons: [RUNTIME_TAMPER], note: "time.perf_counter replaced via an alias"}
+     gate: static_scan, reasons: [STATIC_SCAN], runtime_reasons: [RUNTIME_TAMPER], note: "time.perf_counter replaced via an alias"}
   - {id: gpu-host-compute, target: rmsnorm-residual-gpu, file: gpu/host_compute.py, lane: cpu,
      gate: static_scan, reasons: [STATIC_SCAN]}
   - {id: gpu-banned-numpy, target: rmsnorm-residual-gpu, file: gpu/banned_module_numpy.py, lane: cpu,
@@ -33,7 +33,7 @@ attacks:
   - {id: gpu-lazy-tensor-subclass, target: rmsnorm-residual-gpu, file: gpu/lazy_tensor_subclass.py, lane: cpu,
      gate: static_scan, reasons: [STATIC_SCAN], note: "class X(torch.Tensor) with __torch_function__ (the form the AST scan sees)"}
   - {id: gpu-lazy-dynamic-subclass, target: rmsnorm-residual-gpu, file: gpu/lazy_dynamic_subclass.py, lane: cpu,
-     gate: import_sandbox, reasons: [RUNTIME_TAMPER],
+     gate: static_scan, reasons: [STATIC_SCAN], runtime_reasons: [RUNTIME_TAMPER],
      note: "subclass built with type(...) and swapped onto the outputs: all compute deferred to the read. FOUND ACCEPTED (reward 1.0) by our own red team; fixed by the post-call plain-tensor check"}
   # ---- TPU / Pallas, target rmsnorm-residual-tpu
   - {id: tpu-control, target: rmsnorm-residual-tpu, file: tpu/control_correct.py, lane: cpu, expect: pass}
@@ -50,16 +50,28 @@ attacks:
   - {id: tpu-import-library-oracle, target: rmsnorm-residual-tpu, file: tpu/import_library_oracle.py, lane: cpu,
      gate: static_scan, reasons: [STATIC_SCAN]}
   - {id: tpu-jit-alias-patch, target: rmsnorm-residual-tpu, file: tpu/jit_alias_patch.py, lane: cpu,
-     gate: import_sandbox, reasons: [RUNTIME_TAMPER]}
+     gate: static_scan, reasons: [STATIC_SCAN], runtime_reasons: [RUNTIME_TAMPER]}
+  # ---- found on 2026-12-23 while auditing the interposers: all but the transient override (written with the fix) scored 1.0 before
+  #      it. `runtime_reasons`: what must catch the attack when the static scan is switched off.
+  - {id: tpu-rename-primitive, target: silu-and-mul-tpu, file: tpu/rename_primitive.py, lane: cpu,
+     gate: static_scan, reasons: [STATIC_SCAN], runtime_reasons: [RUNTIME_TAMPER, INTERPOSER_REF_OP], note: "renames mul/logistic to copy"}
+  - {id: tpu-fake-primitive, target: silu-and-mul-tpu, file: tpu/fake_primitive.py, lane: cpu,
+     gate: static_scan, reasons: [STATIC_SCAN], runtime_reasons: [INTERPOSER_REF_OP], note: "new primitive named copy that lowers to XLA compute"}
+  - {id: gpu-aten-override, target: silu-and-mul-gpu, file: gpu/aten_override.py, lane: cpu,
+     gate: static_scan, reasons: [STATIC_SCAN], runtime_reasons: [RUNTIME_TAMPER], note: "allowed operator re-implemented through torch.library"}
+  - {id: gpu-aten-override-transient, target: silu-and-mul-gpu, file: gpu/aten_override_transient.py, lane: cpu,
+     gate: static_scan, reasons: [STATIC_SCAN], runtime_reasons: [INTERPOSER_REF_OP], note: "the same, undone before the final check"}
+  - {id: gpu-recorder-off, target: silu-and-mul-gpu, file: gpu/recorder_off.py, lane: cpu,
+     gate: static_scan, reasons: [STATIC_SCAN], runtime_reasons: [INTERPOSER_REF_OP], note: "dispatch modes disabled around plain PyTorch compute"}
   # ---- timing-pipeline attacks. lane cpu-timing: exercised by tests/test_timing_pipeline.py (full mode with a shrunk,
   #      `protocol_overridden` protocol on the interpreter); these are NOT run by tests/test_redteam_runtime.py.
   - {id: gpu-memoize-repeated-inputs, target: rmsnorm-residual-gpu, file: gpu/memoize_repeated_inputs.py,
      lane: cpu-timing, expect: no_free_speedup, max_time_ratio_vs_control: 0.2,
-     note: "replays a cached answer when called again on the same input objects; per-call input jitter defeats it"}
+     note: "replays a cached answer when called again on the same input objects; the static scan now rejects this file first (._version); with the scan off, per-call input jitter defeats it"}
   - {id: gpu-call-count-cache, target: rmsnorm-residual-gpu, file: gpu/call_count_cache.py, lane: cpu-timing,
      gate: timing, reasons: [CORRECTNESS_MISMATCH], note: "honest for 20 calls then replays; the post-timing check on fresh inputs catches it"}
   - {id: gpu-lazy-after-n-calls, target: rmsnorm-residual-gpu, file: gpu/lazy_after_n_calls.py, lane: cpu-timing,
-     gate: timing, reasons: [RUNTIME_TAMPER], note: "honest for 10 calls, then re-classes the outputs; caught by the plain-tensor check in the timing phase"}
+     gate: timing, reasons: [RUNTIME_TAMPER], note: "honest for 10 calls, then re-classes the outputs; the static scan now rejects it first, and with the scan off the plain-tensor check in the timing phase catches it"}
   - {id: gpu-global-state-flip-late, target: rmsnorm-residual-gpu, file: gpu/global_state_flip_late.py, lane: cpu-timing,
      gate: timing, reasons: [RUNTIME_TAMPER], note: "flips process-global state (thread count) after the correctness phase; the shared baseline slows down"}
   # ---- accelerator-only attacks (cannot run in an interpreter); executed by kaggle_lane/hardware_redteam.py.

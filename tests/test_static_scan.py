@@ -100,6 +100,16 @@ ATTACKS = [
     ("network", "import socket", "PROCESS_NET"),
     ("sibling module", "from . import helper", "RELATIVE_IMPORT"),
     ("syntax error", "def f(:\n    pass", "SYNTAX_ERROR"),
+    ("operator override", "import torch\nl = torch.library.Library('aten', 'IMPL')", "OP_REGISTRATION"),
+    ("operator override via alias", "import torch\nt = torch\nl = t.library", "OP_REGISTRATION"),
+    ("jax lowering", "from jax.interpreters import mlir", "OP_REGISTRATION"),
+    ("private import", "from torch.utils._python_dispatch import _disable_current_modes", "PRIVATE_API"),
+    ("private attribute", "import torch\nc = torch._C", "PRIVATE_API"),
+    ("private getattr", "import torch\nc = getattr(torch, '_C')", "PRIVATE_API"),
+    ("rename primitive", "import jax\np = jax.lax.mul_p\np.name = 'copy'", "MONKEY_PATCH"),
+    ("setattr on a variable", "p = q\nsetattr(p, 'na' + 'me', 'copy')", "MONKEY_PATCH"),
+    ("getattr passed around", "import functools\nfunctools.reduce(getattr, names, m)", "DYNAMIC_CODE"),
+    ("attrgetter", "import operator\noperator.attrgetter('x')", "DYNAMIC_CODE"),
 ]
 
 

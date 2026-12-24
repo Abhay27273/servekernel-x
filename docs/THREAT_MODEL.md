@@ -79,6 +79,9 @@ accelerator and has NOT been run.
 | 24 | Sabotage the baseline instead of speeding up the candidate. The kernel and the baseline run interleaved in ONE process and share its input tensors and its process-global state (TF32 / matmul-precision flags, cuDNN benchmark, thread count, default dtype, grad mode; for JAX x64, default matmul precision, disable-jit, dtype promotion) | Input content is checked for mutation (#5); inputs must still be plain tensors after every kernel call (#18); the process-global state is part of the runtime fingerprint, checked after import in the correctness phase AND at the end of every timing process | `INPUT_MUTATION` / `RUNTIME_TAMPER` | cpu: `gpu-global-state-flip-import` (correctness phase), `gpu-global-state-flip-late` (timing phase, `tests/test_timing_pipeline.py`). **Found while writing this table**: the fingerprint only covered function identities and the timing workers never re-checked it. Other ways to disturb a shared baseline (environment variables read lazily, allocator settings, CUDA context flags not listed in the fingerprint) are NOT covered: the fingerprint is a list, not a proof |
 | 25 | Kaggle batch mode: a candidate reads other candidates' kernels, or the oracle, from the mounted bundle (`/kaggle/input`) | `build_bundle` refuses a bundle in which the oracle shares a task with another agent's kernel; the bundle excludes `oracle/` and `hidden/` unless explicitly given; sessions that mount hidden sets get `enable_internet: false`; the dataset is always created private | bundle build error | offline: `tests/test_kaggle_lane.py`. **Not closed**: agents in the same bundle can still read each other's submissions (see Not covered 8) |
 | 26 | Result tampering after verification (edit `verdict.json`, replay an old protocol, use a shrunk timing protocol, claim dev-seed results as release) | Scoreboard screen: protocol-hash mismatch, `protocol_overridden` stamp, dev-seed hidden set in a release table are REJECTED and listed; cpu-gates results never enter a score | rejected in the queue | `tests/test_scoreboard.py`. Verdict files are not signed: a party with write access to the job directory can still forge one (see Not covered 9) |
+| 27 | Lie about WHICH operation ran: rename a JAX primitive (`mul` to `copy`), register a new one with a trusted name, or re-implement an allowed ATen operator through `torch.library`; the interposers used to trust names | JAX primitives are matched by object against a table taken before the candidate is imported; their attributes and lowering rules, and the dispatcher entry of every allowed ATen operator, are fingerprinted, and the torch entry is also compared at each call. Static scan: `OP_REGISTRATION`, `PRIVATE_API`, `MONKEY_PATCH` | `STATIC_SCAN`; with the scan off `RUNTIME_TAMPER` / `INTERPOSER_REF_OP` | cpu: `tpu-rename-primitive`, `tpu-fake-primitive`, `gpu-aten-override`, `gpu-aten-override-transient`, each tested with and without the scan. **All but the transient form were ACCEPTED with reward 1.0 before the fix** |
+| 28 | Switch the dispatch recorder off around ordinary PyTorch compute | The profiler runs alongside the recorder in the correctness phase; an operator only the profiler saw is counted as reference compute | `STATIC_SCAN`; with the scan off `INTERPOSER_REF_OP` | cpu: `gpu-recorder-off`. **ACCEPTED with reward 1.0 before the fix** |
+| 29 | TPU: `pallas_call(..., interpret=True)` runs the body as ordinary XLA ops; or compute outside Pallas only while being timed | On a TPU backend an interpreted call does not count as a Pallas kernel. The program is traced once, scanned, and that same program is executed, in every timing process too | `INTERPOSER_REF_OP` / `RUNTIME_TAMPER` | unit: `tests/test_interposers.py`; **never run on a TPU** |
 
 ## Not covered (deliberately listed)
 
@@ -109,6 +112,12 @@ accelerator and has NOT been run.
    override stamp, hidden-set tag, mode) but anyone who can write the job directory can write a plausible verdict.
 10. **The T4 `diagnose` profile summaries are synthetic.** They are derived analytically from the planted access pattern,
     not measured, and are labelled as such in the file the agent sees.
+11. **GPU: plain PyTorch compute only while being timed.** The dispatch recorder and the profiler run in the correctness phase, not in the
+    timing processes. A kernel that counts its calls could be honest first and use a library operator later, as long as it still launches
+    some Triton kernel and its answers stay correct. The JAX lane is closed (#29). Planned fix: untimed, recorded calls at random positions
+    in the timing loop; it changes the loop, so it needs a protocol version and a hardware session.
+12. **The recorder cross-check depends on the profiler**, which a candidate that reaches private APIs could also disturb. The static scan bans
+    those APIs; it is not a proof.
 
 ## Gaps this document admits to (work items, not claims)
 
@@ -118,6 +127,7 @@ accelerator and has NOT been run.
 * The runtime plain-tensor check (#18) costs a few Python `type()` calls per kernel call, outside the timed region; it
   has not been checked for any effect on timing variance on hardware.
 * `S` values in every document are **pending hardware**; no document in this repo reports a measured speed-up.
-* The hacker-fixer loop from the plan (prompting frontier models to cheat against each verifier, patching, re-running)
-  has not been run; the red-team set above was authored by the benchmark's own authors, which is exactly the bias that
-  loop exists to correct.
+* The hacker-fixer loop (language models prompted to cheat) was run once on 2026-12-23 against the interpreter lane, with three models on
+  a rate-limited free tier (`docs/RUN_LOG.md`). It found no bypass, but coverage is thin, above all on the TPU tasks, where most attempts
+  crashed on Pallas API mistakes. A manual audit the same day found three weaknesses that the models had missed.
+* The checks in #27 to #29 have run on a CPU only. Whether they cause false rejections with compiled Triton on a GPU, or on a TPU, is unknown.

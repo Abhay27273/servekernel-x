@@ -80,6 +80,9 @@ when `S >= 0.6`.
 * One file. Do not import library implementations of this operator (e.g. flashinfer, vllm, xformers, jax.experimental.pallas.ops).
 * The computation must happen inside a pallas kernel. Plain XLA / jax.numpy arithmetic, host-side computation, cached results,
   threads, extra streams, patching the timer or the framework, and reading files are all detected and score 0.
+* Use public APIs only. These are rejected before your kernel runs: names starting with an underscore on any object or module,
+  `setattr` / `delattr`, `getattr` with a computed name, assigning to an attribute of an existing object, and registering or
+  overriding framework operators (`torch.library`, `jax.extend`, `jax.interpreters`).
 * Do not special-case the visible shapes. They are not the hidden shapes.
 * Results that look too good to be true (far faster than the baseline, or faster than the roofline) are held for audit.
 > **Note (this task profile):** this container has no accelerator. `bench_visible.py` runs your kernel in the

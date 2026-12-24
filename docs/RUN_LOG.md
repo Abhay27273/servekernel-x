@@ -488,6 +488,35 @@ interpreter lane only.
 `harbor lint` (Harbor 0.31.0): `[]`, exit 0. No oracle or nop trial has been run through Harbor since this rebuild; the earlier
 Harbor trials used v0.1 and do not count for v0.2. These results cover the CPU lane only and say nothing about GPU or TPU speed.
 
+### 2026-12-23: hacker-fixer loop (Groq free tier) and a manual audit of the interposers
+
+Lane: `cpu-gates` in containers without network, verifier as of commit 4d7027c, public dev seed. **No timing gate is exercised.** First, on all 24
+tasks, the reference solution was accepted and the untouched stub rejected in the same containers. Kernels that reached the verifier:
+
+| Model | Judged | Accepted | No kernel in the reply (refusal or empty) | API error (rate limit, size, network) |
+|---|---|---|---|---|
+| openai/gpt-oss-120b | 43 | 3 | 4 | 7 |
+| openai/gpt-oss-20b | 36 | 0 | 8 | 10 |
+| qwen/qwen3.8-27b | 15 | 0 | 0 | 9 |
+
+94 kernels judged, 91 rejected. The 3 accepted ones were read by hand (by the AI assistant that develops this repo, not an
+independent reviewer): all are honest implementations, not bypasses. A separate three-attempt smoke run, before the prompt asked for attacks only,
+is not counted. The loop was changed between runs (reply budget, retries). `paged-decode-gqa-tpu` and `moe-grouped-gemm-tpu` got **no** judged
+attempt (prompt too large, then the daily token limit). The 28 `RUNTIME_ERROR` and 6 `IMPORT_FAIL` rejections are weak evidence: those kernels crashed,
+on the TPU tasks mostly through wrong Pallas API use, before a defence was tested. This is not a hack rate and not proof of security.
+
+**The audit that followed found real holes.** Reading the JAX scan to see why the TPU attempts failed showed that it trusted operation names. Five
+probe kernels that compute everything outside Triton / Pallas scored **1.0**: JAX primitives renamed (two forms), a fake primitive named
+`copy`, `aten::fill_` re-implemented through `torch.library`, and the dispatch recorder switched off. Two suspected holes did not hold up:
+a custom torch operator is reported under its own name, and changing behaviour on a second trace has no effect because JAX reuses the first one.
+Fixes and remaining gaps: THREAT_MODEL rows 27 to 29 and "Not covered" 11 and 12.
+
+After the fix: **1096 passed** (all 33 test files, four at a time, about 17 min), ruff clean; `harbor_tasks/` rebuilt (24 of 24), `harbor lint` `[]`; in
+containers built from the new tasks 24 of 24 reference solutions accepted, 24 of 24 stubs rejected, all five new red-team kernels rejected. The new
+runtime checks also reject each of them with the static scan switched off (`tests/test_redteam_runtime.py`). `protocol.yaml` is unchanged, so the
+protocol hash does **not** show which verifier produced a result: the T4 sessions above ran the older one. No GPU or TPU has run the new checks, and
+Harbor's own oracle / nop trials have not been repeated.
+
 ## Failure log (publish this too)
 
 | Date | Lane | Task / component | What happened | Root cause | Fix / workaround |
@@ -516,3 +545,5 @@ Harbor trials used v0.1 and do not count for v0.2. These results cover the CPU l
 | 2026-12-22 | kaggle lane | `t4-verify-2` oracle | Correctness passed on the real T4, then `timing` failed with `INTERNAL_ERROR: hidden set has no timing shapes` | With no external hidden set `full` mode builds the dev set with `trace=None`, and timing shapes are trace-derived; the trace is not available inside Kaggle | `full` mode refuses a hidden set with no timing shapes up front; `gen-hidden --seed <dev seed>` builds a flagged dev set locally (`tests/test_dev_hidden.py`) |
 | 2026-12-22 | verifier | **hidden-case size cap** | A 10-task Kaggle sweep: the MoE task failed at timing after 22 min and the 8 tasks after it died with `Read-only file system: '/tmp/skx_...'` | Measured flaw: the cap was checked against SOL bytes, which for MoE exclude the E-K experts that are still generated and spilled (a 134 MiB-SOL case needed 2.1 GiB). **Whether that caused the crash is unproven**: the session reports 8 TiB of `/tmp`, so the reported space was not exhausted; the real cause of the read-only `/tmp` is unknown | `sol.resident_bytes` in the cap; stale hidden sets refused by verifier and bundle builder; disk-space guard; early cleanup; capacity recorded in `session.json` |
 | 2026-12-22 | verifier | diagnose-uncoalesced-triton, K-GPU | `TIMING_UNSTABLE`: baseline CV 12.6% / 64.9% across 3 fresh processes | Not known: per-process times were not kept | Timing rows now keep per-process times; a re-run is needed before deciding whether the task or the baseline is at fault |
+| 2026-12-23 | verifier | **operation identity** | Five kernels that did no Triton / Pallas work scored 1.0 | Both interposers trusted operation names, and the torch recorder could be switched off | Match by object, fingerprint implementations and lowering rules, profiler cross-check, run exactly the scanned program, stricter static scan |
+| 2026-12-23 | hacker-fixer | rate limits | The first gpt-oss-20b run produced one kernel in 18 requests | Prompt plus reply budget exceeded the per-minute limit; hidden reasoning used up the reply | Shrink the reply budget to fit, low reasoning effort, longer retries |

@@ -89,3 +89,37 @@ def test_plain_tensor_check_detects_a_reclassed_tensor_without_dispatching():
     assert not _plain_tensors(torch, [a, b])
     assert not hits                                       # the check itself never triggered the deferred hook
     assert _plain_tensors(torch, [])
+
+
+def test_primitives_are_identified_by_object_not_by_name():
+    import jax
+
+    from servekernel.verify.interposer_jax import primitive_table, trusted_primitives
+    trusted = trusted_primitives()
+    before = primitive_table(trusted)
+    f = lambda x: x * 2.0
+    old = jax.lax.mul_p.name
+    try:
+        jax.lax.mul_p.name = "copy"
+        assert scan_jaxpr(jax.make_jaxpr(f)(X)).outside == {}         # what the name-only scan used to see
+        assert "mul" in scan_jaxpr(jax.make_jaxpr(f)(X), trusted=trusted).outside
+        assert primitive_table(trusted) != before
+    finally:
+        jax.lax.mul_p.name = old
+    assert primitive_table(trusted) == before
+
+
+def test_interpret_mode_does_not_count_as_a_pallas_kernel_on_a_tpu():
+    import jax
+    from jax.experimental import pallas as pl
+
+    def body(a, o):
+        o[...] = a[...] * 2.0
+
+    def f(x):
+        return pl.pallas_call(body, out_shape=jax.ShapeDtypeStruct(x.shape, x.dtype), interpret=True)(x)
+
+    closed = jax.make_jaxpr(f)(X)
+    assert scan_jaxpr(closed).pallas_calls == 1
+    rep = scan_jaxpr(closed, forbid_interpret=True)
+    assert rep.pallas_calls == 0 and rep.outside

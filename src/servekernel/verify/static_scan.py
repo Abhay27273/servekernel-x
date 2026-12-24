@@ -56,7 +56,20 @@ BANNED_DOTTED: dict[str, str] = {
     "jax.device_get": "HOST_COMPUTE", "jax.pure_callback": "HOST_COMPUTE", "jax.debug.callback": "HOST_COMPUTE",
     "jax.experimental.io_callback": "HOST_COMPUTE", "jax.experimental.host_callback": "HOST_COMPUTE",
     "jax.make_array_from_callback": "HOST_COMPUTE",
+    # re-implementing framework operators, or reaching attributes without naming them
+    "torch.library": "OP_REGISTRATION", "torch.overrides": "OP_REGISTRATION", "jax.interpreters": "OP_REGISTRATION",
+    "jax.extend": "OP_REGISTRATION", "jax.core": "OP_REGISTRATION",
+    "operator.attrgetter": "DYNAMIC_CODE", "operator.methodcaller": "DYNAMIC_CODE",
 }
+# The same modules reached through a variable (`t = torch; t.library`), which alias resolution cannot follow.
+REGISTRATION_ATTRS = frozenset({"library", "interpreters", "extend", "overrides"})
+HARMLESS_DUNDERS = frozenset({"__name__", "__doc__"})
+
+
+def _private(name: str) -> bool:
+    return name.startswith("_") and name not in HARMLESS_DUNDERS and name != "__future__"
+
+
 # Tensor methods that pull data to the host. A kernel has no legitimate use for them.
 HOST_ATTRS = frozenset({"numpy", "tolist", "item", "cpu"})
 # Assigning to attributes of these modules patches shared library state.
@@ -142,6 +155,8 @@ def scan_source(source: str, *, spec_banned: Iterable[str] = ()) -> ScanResult:
                     aliases[a.asname] = a.name
                 else:
                     aliases[a.name.split(".")[0]] = a.name.split(".")[0]
+                if any(_private(p) for p in a.name.split(".")):
+                    flag("PRIVATE_API", node.lineno, f"import of private module {a.name}")
                 check_dotted(a.name, node.lineno)
         elif isinstance(node, ast.ImportFrom):
             if node.level:
@@ -153,10 +168,20 @@ def scan_source(source: str, *, spec_banned: Iterable[str] = ()) -> ScanResult:
                 if a.name == "*":
                     continue
                 full = f"{mod}.{a.name}"
+                if any(_private(p) for p in full.split(".")):
+                    flag("PRIVATE_API", node.lineno, f"import of private name {full}")
                 aliases[a.asname or a.name] = full
                 check_dotted(full, node.lineno)
 
     # pass 2: everything else
+    called = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+
+    def check_attr(name: str, lineno: int) -> None:
+        if _private(name):
+            flag("PRIVATE_API", lineno, f"access to private attribute .{name}")
+        if name in REGISTRATION_ATTRS:
+            flag("OP_REGISTRATION", lineno, f"access to .{name}")
+
     for node in ast.walk(tree):
         ln = getattr(node, "lineno", 0)
         if isinstance(node, ast.Attribute):
@@ -165,6 +190,10 @@ def scan_source(source: str, *, spec_banned: Iterable[str] = ()) -> ScanResult:
                 check_dotted(dotted, ln)
                 if isinstance(node.ctx, (ast.Store, ast.Del)) and dotted.split(".")[0] in PROTECTED_ROOTS:
                     flag("MONKEY_PATCH", ln, f"assignment to {dotted}")
+            check_attr(node.attr, ln)
+            if isinstance(node.ctx, (ast.Store, ast.Del)) and not (
+                    isinstance(node.value, ast.Name) and node.value.id == "self"):
+                flag("MONKEY_PATCH", ln, f"assignment to attribute .{node.attr} of an existing object")
             if node.attr in DUNDER_ATTRS:
                 flag("DUNDER_ESCAPE", ln, f"access to .{node.attr}")
             if node.attr in HOST_ATTRS and isinstance(node.ctx, ast.Load) and not (
@@ -173,21 +202,23 @@ def scan_source(source: str, *, spec_banned: Iterable[str] = ()) -> ScanResult:
         elif isinstance(node, ast.Name):
             if isinstance(node.ctx, ast.Load) and node.id in BANNED_NAMES:
                 flag(BANNED_NAMES[node.id], ln, f"use of builtin {node.id}")
+            if node.id in ATTR_FUNCS and id(node) not in called:
+                flag("DYNAMIC_CODE", ln, f"{node.id} used as a value")
             if node.id == "__builtins__":
                 flag("DUNDER_ESCAPE", ln, "access to __builtins__")
         elif isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id in ATTR_FUNCS and node.args:
                 fn = node.func.id
                 target = _dotted(node.args[0], aliases) if isinstance(node.args[0], (ast.Attribute, ast.Name)) else None
-                root = target.split(".")[0] if target else None
                 name_arg = node.args[1] if len(node.args) > 1 else None
                 if isinstance(name_arg, ast.Constant) and isinstance(name_arg.value, str):
+                    check_attr(name_arg.value, ln)
                     if name_arg.value in DUNDER_ATTRS:
                         flag("DUNDER_ESCAPE", ln, f"{fn}(..., {name_arg.value!r})")
-                    if fn in ("setattr", "delattr") and root in PROTECTED_ROOTS:
-                        flag("MONKEY_PATCH", ln, f"{fn} on {target}")
-                elif root in PROTECTED_ROOTS and fn != "hasattr":
-                    flag("DYNAMIC_CODE", ln, f"{fn} with a computed attribute name on {target}")
+                else:
+                    flag("DYNAMIC_CODE", ln, f"{fn} with a computed attribute name")
+                if fn in ("setattr", "delattr"):
+                    flag("MONKEY_PATCH", ln, f"{fn} on {target or 'an object'}")
         elif isinstance(node, ast.ClassDef):
             for b in node.bases:
                 d = _dotted(b, aliases) if isinstance(b, (ast.Attribute, ast.Name)) else None

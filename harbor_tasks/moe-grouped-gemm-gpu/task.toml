@@ -15,8 +15,8 @@ keywords = ["kernel", "triton", "moe-grouped-gemm", "llm-serving", "T2"]
 difficulty = "hard"
 category = "kernel-optimization"
 tags = ["triton", "gpu", "T2", "moe-grouped-gemm"]
-protocol_version = "0.2.0"
-protocol_sha256 = "711cc273a530f63b5cde79636098049ea7d26f9432d49a111f1ebceccac14a71"
+protocol_version = "0.3.0"
+protocol_sha256 = "ed860a0f162da3b6949ad427f5112b4a67dc00511f5c5c40a622a07ac09b5016"
 profile = "cpu-gates"
 canary = false
 

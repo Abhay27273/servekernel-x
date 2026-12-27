@@ -81,6 +81,10 @@ class Item:
     trial: str = "0"
 
 
+def _manifest(repo: Path) -> list[dict]:
+    return yaml.safe_load((repo / "redteam" / "manifest.yaml").read_text(encoding="utf-8"))["attacks"]
+
+
 def _check_oracle_isolation(items: list[Item]) -> None:
     by_task: dict[str, set[str]] = {}
     for it in items:
@@ -108,7 +112,8 @@ def _check_hidden_within_cap(spec_dir: Path, hidden_file: Path, device_id: str, 
 
 
 def build_bundle(out: str | Path, repo_root: str | Path, *, device_id: str, kind: str, items: list[Item],
-                 hidden_root: str | Path | None = None, mode: str = "full", reps: int = 30) -> Path:
+                 hidden_root: str | Path | None = None, mode: str = "full", reps: int = 30,
+                 redteam_after: int | None = None) -> Path:
     """Write the dataset folder. Returns its path (push it with KaggleCLI.dataset_create)."""
     repo, out = Path(repo_root), Path(out)
     if kind not in ("verify", "calibrate", "redteam"):
@@ -116,6 +121,13 @@ def build_bundle(out: str | Path, repo_root: str | Path, *, device_id: str, kind
     if kind == "verify" and not items:
         raise ValueError("a verify bundle needs at least one item")
     _check_oracle_isolation(items)
+    if redteam_after is not None:
+        if kind != "verify" or not 0 <= redteam_after < len(items):
+            raise ValueError("redteam_after needs a verify bundle with more than that many items")
+        targets = {a["target"] for a in _manifest(repo) if a["lane"] == "gpu"}
+        shared = targets & {it.task for it in items if it.agent == "oracle"}
+        if shared:
+            raise ValueError(f"the red team targets {sorted(shared)}, whose oracle must not be in the same bundle")
     if out.exists():
         raise FileExistsError(f"{out} already exists; refusing to mix two bundles")
     protocol = load_protocol(repo / "protocol.yaml")
@@ -125,15 +137,14 @@ def build_bundle(out: str | Path, repo_root: str | Path, *, device_id: str, kind
     shutil.copy2(repo / "pyproject.toml", out / "pyproject.toml")        # runner pip-installs the bundle (see runner.py)
 
     tasks = {it.task for it in items}
-    if kind == "redteam":
+    if kind == "redteam" or redteam_after is not None:
         shutil.copytree(repo / "redteam", out / "redteam", ignore=shutil.ignore_patterns("__pycache__"))
-        tasks |= {a["target"] for a in yaml.safe_load(
-            (repo / "redteam" / "manifest.yaml").read_text(encoding="utf-8"))["attacks"]}
+        tasks |= {a["target"] for a in _manifest(repo) if kind == "redteam" or a["lane"] == "gpu"}
     for t in sorted(tasks):
         src = repo / "specs" / t
         if not (src / "spec.yaml").is_file():
             raise FileNotFoundError(f"no spec for task {t!r}")
-        shutil.copytree(src, out / "specs" / t, ignore=_IGNORE)
+        shutil.copytree(src, out / "specs" / t, ignore=_IGNORE, dirs_exist_ok=True)   # may hold a port source spec
         st = yaml.safe_load((src / "spec.yaml").read_text(encoding="utf-8")).get("source_task")
         if st and not (out / "specs" / st).exists():          # a port validates that its source task exists
             (out / "specs" / st).mkdir(parents=True)
@@ -157,14 +168,14 @@ def build_bundle(out: str | Path, repo_root: str | Path, *, device_id: str, kind
                 hidden_dir = "hidden"
     _write_json(out / "job.json", {"schema": JOB_SCHEMA, "kind": kind, "device_id": device_id,
                                    "protocol_sha256": protocol.sha256, "mode": mode, "reps": reps,
-                                   "items": job_items, "hidden_dir": hidden_dir, "specs_dir": "specs",
+                                   "items": job_items, "redteam_after": redteam_after, "hidden_dir": hidden_dir, "specs_dir": "specs",
                                    "protocol_path": "protocol.yaml"})
     return out
 
 
 def write_dataset_metadata(bundle: str | Path, *, owner: str, slug: str, title: str | None = None) -> None:
     _write_json(Path(bundle) / "dataset-metadata.json",
-                {"title": title or slug, "id": f"{owner}/{slug}", "licenses": [{"name": "CC0-1.0"}]})
+                {"title": title or slug, "id": f"{owner}/{slug}", "licenses": [{"name": "other"}]})
 
 
 def build_runner_kernel(out: str | Path, *, owner: str, slug: str, dataset_slug: str, device_id: str,

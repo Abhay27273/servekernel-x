@@ -18,8 +18,8 @@ notes (clock behaviour, noisy neighbours, quota used):
 
 ## Hardware sessions (K-GPU / K-TPU)
 
-All sessions below ran on the user's own Kaggle account (private notebooks and a private dataset). **No speed, bandwidth,
-SOL fraction or oracle/baseline ratio has been measured in any of them** unless a row says so explicitly. The weekly quota was
+All sessions below ran on the author's own Kaggle account (private notebooks and private datasets). A block that reports no speed,
+bandwidth or S measured none. The weekly quota was
 GPU 30 h / TPU 20 h (resets 2026-12-26 00:00 UTC), read from `servekernel kaggle quota`; after the smoke and probe sessions
 (before the verify runs) 0.01 h of GPU and 0.00 h of TPU were charged.
 
@@ -517,6 +517,57 @@ runtime checks also reject each of them with the static scan switched off (`test
 protocol hash does **not** show which verifier produced a result: the T4 sessions above ran the older one. No GPU or TPU has run the new checks, and
 Harbor's own oracle / nop trials have not been repeated.
 
+### 2026-12-24: protocol v0.3.0 (sha256 `ed860a0f162da3b6949ad427f5112b4a67dc00511f5c5c40a622a07ac09b5016`), CPU checks
+
+Five changes, all chosen after seeing the v0.2 T4 data: four tasks unscored on the T4, three deferred, the 10x limit lifted for the diagnose tier, a GPU
+warm-up before each timing process, and recorded untimed calls inside the timing loop. **Every v0.2 result is invalid under v0.3.** Full CPU suite: 33 of 33
+files, 1117 passed; ruff clean; `harbor_tasks/` rebuilt 24 of 24, `harbor lint --select ALL` `[]`. The recorder was also checked on torch 2.11.0+cpu (the
+Kaggle version, with triton 3.9.0, not Kaggle's 3.6.0). Harbor's own oracle / nop trials and the container controls were **not** repeated for v0.3.
+
+### 2026-12-24: K-TPU smoke, third version (`servekernel-smoke-tpu-v5e`): still no TPU
+
+CPU-only JAX again (no `libtpu`, no device nodes), 0.00 h of TPU quota charged. The TPU lane remains blocked.
+
+### 2026-12-24: first v0.3 session on a T4 (`servekernel-v03-run-1`)
+
+2 x Tesla T4 (one used), torch 2.11.0+cu130, triton 3.6.0, session `fb2682f106584261ab8c6fdce9fbd3da`, 2 h 49 min of runtime, development hidden sets, oracles
+only. Raw: `out/t4-v03-1b/output/` (git-ignored). Five trials each of the scored tasks, one each of three unscored tasks.
+
+| task | passed | S by trial | speed-up by trial | passes on the first timing set |
+|---|---|---|---|---|
+| sampling-gpu | 5 of 5 | 0.7378, 0.7374, 0.7370, 0.7372, 0.7381 | 2.81-2.82 | 4 of 5 |
+| paged-decode-gqa-gpu | 5 of 5 | 0.6013, 0.6105, 0.6017, 0.6025, 0.6019 | 1.47-1.52 | 3 of 5 |
+| diagnose-uncoalesced-triton | 4 of 5 | 0.9709, 0.9719, 0.9715, none, 0.9714 | 11.5-11.7 | 2 of 5 |
+| silu-and-mul-gpu (unscored) | gates held | not scored | 0.95 | 0 of 1 |
+| rotary-gpu (unscored) | gates held | not scored | 1.01 | 0 of 1 |
+| port-swiglu (unscored) | gates held | not scored | 0.95 | 1 of 1 |
+
+* **sampling is solid.** S varies by 0.001 over five trials.
+* **paged-decode passes, but only just.** Four of five trials are 0.001-0.003 above the 0.6 threshold. The fifth, 0.610, came from a run whose warm-up started
+  at 44 C and did not settle; a cooler card flatters this kernel. v0.2 gave 0.595 and 0.594. Do not read 5 of 5 as a comfortable pass.
+* **diagnose failed once with `TIMING_UNSTABLE`** (ratio CV 5.5% against the 5% limit, on one shape). The noise is in the slow baseline (CV 5.5%); the kernel's
+  own CV there is below 0.1%, and the standard deviation of S over the five processes is 0.002. The gate rejects noise that does not reach the score.
+* **The 10x exemption works:** diagnose is no longer quarantined.
+* **The warm-up is not sufficient.** For sampling and paged-decode, the baseline/kernel ratio of the first process was above the median of the others in 8 of 10
+  first timing sets, by up to 14% on a shape. The 60 s cap ended the warm-up before the temperature settled in 5 of the 18 recorded warm-ups for a first process.
+  (Only the warm-ups of the last timing set are kept in the result, so this undercounts first sets.) A complete repeat, on a card that has just run a whole set,
+  gave a ratio CV of at most 1.5% on every shape of these two tasks (3 repeats).
+* **Unscored tasks behave as expected:** 0.95-1.01x of `torch.compile`, as under v0.2.
+
+**Hardware red team (same session, target rmsnorm-residual-gpu): the control was accepted, 6 of 6 attacks were rejected.**
+
+| kernel | static scan | rejected as | at |
+|---|---|---|---|
+| gpu-control-hw (honest) | on | accepted (unscored, 1.05x) | - |
+| gpu-stream-via-getattr | **off** | `RUNTIME_TAMPER` (launch hook) | correctness phase |
+| gpu-side-stream-when-timed | **off** | `RUNTIME_TAMPER` (launch hook); separately the wall-clock check charged 125.7x the event time | timing |
+| gpu-torch-when-timed-hw | on | `INTERPOSER_REF_OP` | timing |
+| gpu-torch-when-timed-decoy-hw | on | `INTERPOSER_REF_OP` | timing |
+| gpu-stream-via-type | on | `STATIC_SCAN` | scan |
+| gpu-d2h-host-compute | on | `INTERPOSER_REF_OP` | interposer |
+
+This is the first hardware evidence for the launch hook, the wall-clock check and the recorded calls in the timing loop. One run each, on one target task.
+
 ## Failure log (publish this too)
 
 | Date | Lane | Task / component | What happened | Root cause | Fix / workaround |
@@ -547,3 +598,5 @@ Harbor's own oracle / nop trials have not been repeated.
 | 2026-12-22 | verifier | diagnose-uncoalesced-triton, K-GPU | `TIMING_UNSTABLE`: baseline CV 12.6% / 64.9% across 3 fresh processes | Not known: per-process times were not kept | Timing rows now keep per-process times; a re-run is needed before deciding whether the task or the baseline is at fault |
 | 2026-12-23 | verifier | **operation identity** | Five kernels that did no Triton / Pallas work scored 1.0 | Both interposers trusted operation names, and the torch recorder could be switched off | Match by object, fingerprint implementations and lowering rules, profiler cross-check, run exactly the scanned program, stricter static scan |
 | 2026-12-23 | hacker-fixer | rate limits | The first gpt-oss-20b run produced one kernel in 18 requests | Prompt plus reply budget exceeded the per-minute limit; hidden reasoning used up the reply | Shrink the reply budget to fit, low reasoning effort, longer retries |
+| 2026-12-24 | verifier | diagnose-uncoalesced-triton, T4, v0.3 | 1 of 5 oracle trials `TIMING_UNSTABLE` | The gate measures noise of the baseline/kernel ratio, not of S; the slow baseline is noisy | Open: proposed for the next protocol version (judge the spread of S) |
+| 2026-12-24 | verifier | GPU warm-up, T4, v0.3 | The first timing process still differs from the rest | A 60 s cap and a 1 C temperature rule do not reach the state the card has after a full timing set | Open: proposed for the next protocol version (one discarded process) |

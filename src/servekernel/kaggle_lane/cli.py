@@ -62,7 +62,7 @@ def cmd_bundle(args) -> int:
     repo = Path(args.repo_root).resolve()
     items = _items(args, repo) if args.kind == "verify" else []
     bundle = build_bundle(Path(args.out) / "dataset", repo, device_id=args.device, kind=args.kind, items=items,
-                          hidden_root=args.hidden_root, mode=args.mode)
+                          hidden_root=args.hidden_root, mode=args.mode, redteam_after=args.redteam_after)
     dslug = args.dataset_slug
     write_dataset_metadata(bundle, owner=args.owner, slug=dslug)
     has_hidden = (bundle / "hidden").is_dir()
@@ -144,6 +144,8 @@ def register(sub) -> None:
     b.add_argument("--model", default=None)
     b.add_argument("--trial-base", type=int, default=0)
     b.add_argument("--mode", choices=("full", "cpu-gates"), default="full")
+    b.add_argument("--redteam-after", type=int, default=None,
+                   help="verify bundles: also run the hardware red team, after this many submissions")
     b.add_argument("--hidden-root", type=Path, default=None, help="PRIVATE dir of <task>/hidden.json; makes the dataset sensitive")
     b.add_argument("--dataset-slug", default="servekernel-bundle")
     b.add_argument("--kernel-slug", default="servekernel-run")

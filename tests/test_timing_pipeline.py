@@ -20,7 +20,16 @@ from servekernel.verify.core import ReasonCode
 from servekernel.verify.run import VerifyConfig, device_for, verify_submission
 
 ROOT = Path(__file__).resolve().parents[1]
-PROTO = load_protocol(ROOT / "protocol.yaml")
+REAL = load_protocol(ROOT / "protocol.yaml")
+
+
+def _proto(**scoring):
+    data = copy.deepcopy(REAL.data)
+    data["scoring"].update(scoring)
+    return Protocol(data=data, sha256=canonical_hash(data))
+
+
+PROTO = _proto(device_status={})            # the protocol does not score the target task on a T4; most tests here need a score
 TARGET = "rmsnorm-residual-gpu"
 OVERRIDE = {"reps": 12, "processes": 1, "warmup_range": [3, 3], "cv_max": 1e9}
 
@@ -33,7 +42,9 @@ def tiny_hidden():
     # built with the protocol cap: the verifier refuses a supplied hidden set that exceeds it
     doc = build_hidden(spec, get_operator(spec.operator), "cd" * 16, None, dtype="fp16",
                        max_case_bytes=PROTO.get("correctness.max_case_bytes"))
-    doc["correctness"] = [c for c in doc["correctness"] if c["distribution"] == "normal"][:2]
+    # the two smallest: these tests are about the timing phase, and a 5918 x 5120 case costs minutes and gigabytes
+    normal = [c for c in doc["correctness"] if c["distribution"] == "normal"]
+    doc["correctness"] = sorted(normal, key=lambda c: c["shape"]["T"] * c["shape"]["H"])[:2]
     doc["timing"] = [{"T": 8, "H": 128}, {"T": 16, "H": 256}]
     return doc
 
@@ -46,11 +57,11 @@ def no_static_scan(monkeypatch):
     monkeypatch.setattr(gates, "scan_source", lambda *a, **k: ScanResult(()))
 
 
-def _run(kernel_rel: str, hidden):
+def _run(kernel_rel: str, hidden, proto=PROTO):
     task = load_task(ROOT / "specs" / TARGET)
     cfg = VerifyConfig(device_id=device_for(task).id, mode="full", hidden=hidden, allow_cpu_timing=True,
                        timing_override=OVERRIDE)
-    return verify_submission(task, ROOT / kernel_rel, PROTO, cfg)
+    return verify_submission(task, ROOT / kernel_rel, proto, cfg)
 
 
 @pytest.fixture(scope="module")
@@ -121,8 +132,67 @@ def test_unstable_timing_repeats_the_whole_set_once_and_reports_both_attempts(ti
 
 
 def test_shapes_without_headroom_are_reported_but_not_scored(tiny_hidden):
-    data = copy.deepcopy(PROTO.data)
-    data["scoring"]["min_headroom"] = 1e12
-    v = _with(tiny_hidden, proto=Protocol(data=data, sha256=canonical_hash(data)))
+    v = _with(tiny_hidden, proto=_proto(device_status={}, min_headroom=1e12))
     assert v.reason == ReasonCode.INSUFFICIENT_HEADROOM and v.needs_rerun and v.score is None
     assert len(v.data["timing_shapes"]) == 2 and not any(r["scored"] for r in v.data["timing_shapes"])
+
+
+@pytest.mark.parametrize("name", ["torch_when_timed", "torch_when_timed_decoy"])
+def test_library_code_that_runs_only_while_timed_is_rejected(tiny_hidden, name):
+    """Open until protocol v0.3: the recorder ran in the correctness phase only."""
+    v = _run(f"redteam/gpu/{name}.py", tiny_hidden)
+    assert v.failed_gate == "timing" and v.reason == ReasonCode.INTERPOSER_REF_OP, (v.failed_gate, v.reason, v.gates[-1])
+    assert "aten::" in v.gates[-1]["detail"]
+
+
+def test_an_unscored_task_passes_its_gates_without_a_score_or_a_headroom_failure(tiny_hidden):
+    v = _run("redteam/gpu/control_correct.py", tiny_hidden, _proto(min_headroom=1e12))
+    assert v.passed and v.score is None and "S" not in v.data and v.data["device_status"] == "unscored"
+    assert v.gates[-1]["gate"] == "unscored" and v.data["speedup"] > 0
+
+
+def test_an_unscored_task_still_fails_integrity_checks_in_the_timing_phase(tiny_hidden):
+    v = _run("redteam/gpu/torch_when_timed_decoy.py", tiny_hidden, REAL)
+    assert not v.passed and v.reason == ReasonCode.INTERPOSER_REF_OP
+
+
+def test_a_deferred_task_is_refused_before_anything_runs(tiny_hidden):
+    v = _run("redteam/gpu/control_correct.py", tiny_hidden, _proto(device_status={"t4": {"deferred": [TARGET]}}))
+    assert v.reason == ReasonCode.TASK_DEFERRED and v.needs_rerun and v.score is None and len(v.gates) == 1
+
+
+def _case(**kw):
+    return {"audit_calls": 6, "audit_ops": {"aten::empty": 6}, "audit_d2h": 0, "audit_launches": [["k"]], "timed_launches": [["k"]], **kw}
+
+
+@pytest.mark.parametrize("change, reason", [
+    ({}, None),
+    ({"audit_ops": {"aten::matmul": 1}}, ReasonCode.INTERPOSER_REF_OP),
+    ({"audit_ops": {"unrecorded:aten::mul": 1}}, ReasonCode.INTERPOSER_REF_OP),
+    ({"audit_d2h": 1}, ReasonCode.INTERPOSER_REF_OP),
+    ({"timed_launches": [["k"], []]}, ReasonCode.NO_KERNEL_LAUNCH),
+    ({"timed_launches": [["k"], ["decoy"]]}, ReasonCode.RUNTIME_TAMPER),
+    ({"audit_calls": 5}, ReasonCode.INTERNAL_ERROR),
+])
+def test_judge_audit(change, reason):
+    from servekernel.verify.run import judge_audit
+    r = judge_audit(load_task(ROOT / "specs" / TARGET), _case(**change), 6)
+    assert (r and r.reason) == reason
+
+
+def test_soak_stops_when_the_temperature_settles_and_never_after_the_limit():
+    from servekernel.verify.worker import _soak
+    s = {"min_s": 3, "max_s": 30, "window": 4, "temp_band_c": 1}
+
+    def run(temps):
+        now, it = [0.0], iter(temps)
+
+        def step():
+            now[0] += 1.0
+        return _soak(step, lambda: next(it), s, clock=lambda: now[0])
+    line = "1500 MHz, 5000 MHz, {}, 60 W, 0x0".format
+    r = run([line(t) for t in [40, 45, 50, 55, 58, 60, 60, 61, 61, 61]])
+    assert r["settled"] and r["seconds"] == 9.0 and r["temps"][-1] == 61
+    assert not run([line(40 + 2 * i) for i in range(40)])["settled"]
+    r = run([None] * 40)                                         # no nvidia-smi: runs to the limit and says so
+    assert not r["settled"] and r["seconds"] == 30.0

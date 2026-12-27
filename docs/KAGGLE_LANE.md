@@ -8,6 +8,9 @@ the `kaggle` CLI: build a bundle, push a private notebook, poll, pull `results.j
 > they would run. See "G0 results" below for exactly what was and was not observed. Everything beyond the smoke notebooks
 > (the bundle runner, calibration, hardware red team) is covered by offline tests until its own result is recorded in
 > `docs/RUN_LOG.md`.
+>
+> **Update (2026-12-24):** the bundle runner, calibration and the hardware red team have since run on real T4 sessions. The TPU smoke was retried and
+> again got a CPU-only machine (0.00 h of TPU quota).
 
 ## G0 results (observed on the account, 2026-12-22)
 
@@ -46,7 +49,7 @@ versions it ran with (`provenance`); a result from one lane must not be compared
 | Bundle layout, job file, protocol-hash check, oracle isolation, no hidden sets unless asked | `tests/test_kaggle_lane.py` | that Kaggle mounts the dataset where `bootstrap.py` looks |
 | In-session runner (hardware check, per-record flush, crash -> `needs_rerun`) | same, end to end on the CPU lane with a fake hardware probe | any real-GPU behaviour |
 | Calibration statistics and cross-session aggregation | same, synthetic numbers | the calibration kernels themselves (they need a GPU / TPU) |
-| Hardware red-team judge | same, synthetic verdicts | the two accelerator-only attacks have never run |
+| Hardware red-team judge | same, synthetic verdicts | run on a T4 on 2026-12-24 (one control, six attacks, all as expected); never on a TPU |
 
 ## Order of business inside a session (`kaggle_lane/runner.py`)
 
@@ -77,6 +80,8 @@ servekernel kaggle calib-aggregate out/cal1/output/calibration.json out/cal2/out
 
 # Hardware red team
 servekernel kaggle bundle --owner <you> --device t4 --kind redteam --out out/rt1 --push
+# ... or inside a verify session, after the first N submissions (partial results are saved as it goes)
+servekernel kaggle bundle --owner <you> --device t4 --out out/run2 --submission sampling-gpu=oracle --redteam-after 1 --push
 
 servekernel kaggle quota          # weekly GPU / TPU hours (a read-only call to Kaggle)
 servekernel scoreboard --kaggle out/run1/output/results.jsonl --specs specs --regime "..."
@@ -100,12 +105,11 @@ CLI reads its own credentials.
 * Candidates in one bundle can read each other's submissions (one filesystem). The truth is never in the bundle. For adversarial
   agents, one agent per session.
 * With internet disabled the session cannot `pip install` anything: the bundle needs numpy, PyYAML, ml_dtypes, Jinja2 and the
-  framework already present on Kaggle's image. If one is missing the runner fails loudly at import; that has not been checked.
+  framework already present on Kaggle's image. If one is missing the runner fails loudly at import. The T4 image had all of them on 2026-12-24.
 * Kaggle exposes no clock locking or admin. Noise control is interleaved A/B timing, five fresh processes, and a CV gate
   on the paired ratio t_b/t_k (protocol `timing.cv_max`), plus the replay rule below.
 * "Two machines" for replay means two **separate notebook sessions**, not two different hardware units.
-* GPU quota is about 30 h/week and TPU about 20 h/week in the report's secondary sources: **unverified** for this account;
-  `servekernel kaggle quota` is the way to check.
+* Weekly quota on this account is 30 GPU h and 20 TPU h, read with `servekernel kaggle quota` on 2026-12-22.
 
 ## Replay and admission (see `docs/REPLAY_TABLE.md`)
 

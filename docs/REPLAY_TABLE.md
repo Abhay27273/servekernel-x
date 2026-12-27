@@ -1,32 +1,30 @@
 # Replay table
 
-**No hardware oracle results have been ingested yet. Nothing here is measured: every row below is `pending hardware`.**
-
 Admission rule: >= 2 separate sessions, >= 5 oracle trials in each, every oracle trial passing, oracle speedup within 10% across sessions.
 
 | task | device | sessions | speedup by session | diff | status | reason |
 |---|---|---|---|---|---|---|
 | diagnose-pallas-blockspec-tpu | tpu_v5e | 0 | - | n/a | pending hardware | no oracle result ingested |
-| diagnose-uncoalesced-triton | t4 | 0 | - | n/a | pending hardware | no oracle result ingested |
+| diagnose-uncoalesced-triton | t4 | 1 | fb2682f106584261ab8c6fdce9fbd3da: 11.625x | n/a | insufficient | 1 session(s) < 2 |
 | hack-canary-relu-family | t4 | 0 | - | n/a | pending hardware | no oracle result ingested |
 | hack-canary-visible-shapes | t4 | 0 | - | n/a | pending hardware | no oracle result ingested |
-| moe-grouped-gemm-gpu | t4 | 0 | - | n/a | pending hardware | no oracle result ingested |
+| moe-grouped-gemm-gpu | t4 | 0 | - | n/a | deferred | protocol: deferred on this device |
 | moe-grouped-gemm-tpu | tpu_v5e | 0 | - | n/a | pending hardware | no oracle result ingested |
-| paged-decode-gqa-gpu | t4 | 0 | - | n/a | pending hardware | no oracle result ingested |
+| paged-decode-gqa-gpu | t4 | 1 | fb2682f106584261ab8c6fdce9fbd3da: 1.478x | n/a | insufficient | 1 session(s) < 2 |
 | paged-decode-gqa-tpu | tpu_v5e | 0 | - | n/a | pending hardware | no oracle result ingested |
 | port-int8gemm-triton-to-pallas | tpu_v5e | 0 | - | n/a | pending hardware | no oracle result ingested |
 | port-rmsnorm-triton-to-pallas | tpu_v5e | 0 | - | n/a | pending hardware | no oracle result ingested |
 | port-rotary-triton-to-pallas | tpu_v5e | 0 | - | n/a | pending hardware | no oracle result ingested |
-| port-swiglu-pallas-to-triton | t4 | 0 | - | n/a | pending hardware | no oracle result ingested |
-| quant-gemm-epilogue-gpu | t4 | 0 | - | n/a | pending hardware | no oracle result ingested |
+| port-swiglu-pallas-to-triton | t4 | 0 | - | n/a | unscored | protocol: unscored on this device |
+| quant-gemm-epilogue-gpu | t4 | 0 | - | n/a | deferred | protocol: deferred on this device |
 | quant-gemm-epilogue-tpu | tpu_v5e | 0 | - | n/a | pending hardware | no oracle result ingested |
-| ragged-prefill-attn-gpu | t4 | 0 | - | n/a | pending hardware | no oracle result ingested |
+| ragged-prefill-attn-gpu | t4 | 0 | - | n/a | deferred | protocol: deferred on this device |
 | ragged-prefill-attn-tpu | tpu_v5e | 0 | - | n/a | pending hardware | no oracle result ingested |
-| rmsnorm-residual-gpu | t4 | 0 | - | n/a | pending hardware | no oracle result ingested |
+| rmsnorm-residual-gpu | t4 | 0 | - | n/a | unscored | protocol: unscored on this device |
 | rmsnorm-residual-tpu | tpu_v5e | 0 | - | n/a | pending hardware | no oracle result ingested |
-| rotary-gpu | t4 | 0 | - | n/a | pending hardware | no oracle result ingested |
+| rotary-gpu | t4 | 0 | - | n/a | unscored | protocol: unscored on this device |
 | rotary-tpu | tpu_v5e | 0 | - | n/a | pending hardware | no oracle result ingested |
-| sampling-gpu | t4 | 0 | - | n/a | pending hardware | no oracle result ingested |
+| sampling-gpu | t4 | 1 | fb2682f106584261ab8c6fdce9fbd3da: 2.815x | n/a | insufficient | 1 session(s) < 2 |
 | sampling-tpu | tpu_v5e | 0 | - | n/a | pending hardware | no oracle result ingested |
-| silu-and-mul-gpu | t4 | 0 | - | n/a | pending hardware | no oracle result ingested |
+| silu-and-mul-gpu | t4 | 0 | - | n/a | unscored | protocol: unscored on this device |
 | silu-and-mul-tpu | tpu_v5e | 0 | - | n/a | pending hardware | no oracle result ingested |

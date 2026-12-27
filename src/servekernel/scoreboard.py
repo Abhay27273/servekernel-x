@@ -75,6 +75,11 @@ class Trial:
         return self.prov("mode") or self.data("mode")
 
     @property
+    def status(self) -> str:
+        """Protocol status of this task on the device it ran on: "scored", "unscored" or "deferred"."""
+        return self.data("device_status") or "scored"
+
+    @property
     def device(self) -> str | None:
         return self.prov("device_id")
 
@@ -238,7 +243,7 @@ def screen(trials: list[Trial], policy: Policy) -> tuple[list[Trial], list[Rejec
 
 def trial_value(t: Trial, audit: dict, policy: Policy) -> float:
     """The number this trial contributes to the score matrix (NaN = missing)."""
-    if t.verdict is None or t.needs_rerun:
+    if t.verdict is None or t.needs_rerun or t.status != "scored":
         return math.nan
     if t.quarantined:
         a = audit.get(t.key, {}).get("verdict")
@@ -334,7 +339,9 @@ def analyse(trials: list[Trial], infos: dict[str, TaskInfo], policy: Policy, *, 
     accepted = [t for t in accepted if t.task in infos]
 
     rep.queues["rejected"] = [{"key": r.trial.key, "code": r.code, "detail": r.detail} for r in rejected]
-    rep.queues["needs_rerun"] = [t.key for t in accepted if t.verdict is not None and t.needs_rerun]
+    rep.queues["needs_rerun"] = [t.key for t in accepted if t.verdict is not None and t.needs_rerun and t.status != "deferred"]
+    rep.queues["deferred"] = [t.key for t in accepted if t.status == "deferred"]
+    accepted = [t for t in accepted if t.status != "deferred"]
     rep.queues["missing"] = [{"key": t.key, "problem": t.problem} for t in accepted if t.verdict is None]
     rep.queues["quarantine"] = [
         {"key": t.key, "anomaly": t.data("anomaly"), "S": t.S, "audit": audit.get(t.key, {}).get("verdict", "pending")}
@@ -345,13 +352,14 @@ def analyse(trials: list[Trial], infos: dict[str, TaskInfo], policy: Policy, *, 
         rep.warnings.append("no --regime given: say how agents were run (e.g. CPU-interpreter loop, deferred "
                             "hardware verification)")
 
-    perf = [t for t in accepted if t.verdict is None or t.mode == policy.require_mode]
-    gate = [t for t in accepted if t.verdict is not None and t.mode != policy.require_mode]
+    perf = [t for t in accepted if t.verdict is None or (t.mode == policy.require_mode and t.status == "scored")]
+    gate = [t for t in accepted if t.verdict is not None and not (t.mode == policy.require_mode and t.status == "scored")]
     by_label_gate: dict[str, list[Trial]] = defaultdict(list)
     for t in gate:
         by_label_gate[t.label].append(t)
     rep.gate_only = {lab: {"n": len(ts), "gate_pass": sum(t.passed for t in ts),
-                           "note": "mode != full: pass/fail of the hack gates only, no performance claim"}
+                           "note": "cpu-gates mode, or a task the protocol does not score on this device: pass/fail of the "
+                                   "gates only, no performance claim"}
                      for lab, ts in sorted(by_label_gate.items())}
 
     ranked = [t for t in perf if not t.is_reference]
@@ -467,7 +475,7 @@ def analyse(trials: list[Trial], infos: dict[str, TaskInfo], policy: Policy, *, 
 
 # ------------------------------------------------------------------------------------------------- replay table
 def replay_table(trials: list[Trial], policy: Policy, *, max_ratio_diff: float, min_sessions: int,
-                 oracle_trials: int, expected: list[tuple[str, str]] | None = None) -> list[dict]:
+                 oracle_trials: int, expected: list[tuple[str, str]] | None = None, protocol: Protocol | None = None) -> list[dict]:
     """Per (task, device): is the ORACLE's speedup over the baseline reproducible across separate sessions?
 
     A task is `admitted` only with >= min_sessions sessions, >= oracle_trials trials in each, every oracle trial
@@ -477,7 +485,7 @@ def replay_table(trials: list[Trial], policy: Policy, *, max_ratio_diff: float, 
     groups: dict[tuple, dict[str, list[Trial]]] = defaultdict(lambda: defaultdict(list))
     ok, _ = screen([t for t in trials if t.agent == "oracle" and t.verdict is not None], policy)
     for t in ok:
-        if t.mode == policy.require_mode and not t.quarantined and not t.needs_rerun:
+        if t.mode == policy.require_mode and t.status == "scored" and not t.quarantined and not t.needs_rerun:
             groups[(t.task, t.device)][t.session or "?"].append(t)
     rows = []
     for (task, dev), sessions in sorted(groups.items(), key=lambda kv: (kv[0][0], str(kv[0][1]))):
@@ -500,7 +508,11 @@ def replay_table(trials: list[Trial], policy: Policy, *, max_ratio_diff: float, 
                      "ratio_diff": _num(ratio) if ratio is not None else None, "status": status, "reason": why})
     seen = {(r["task"], r["device"]) for r in rows}
     for task, dev in sorted(expected or []):               # every task that SHOULD have a replay, with none yet
-        if (task, dev) not in seen:
+        status = protocol.task_status(dev, task) if protocol else "scored"
+        if status != "scored":
+            rows.append({"task": task, "device": dev, "sessions": 0, "speedup_by_session": {}, "ratio_diff": None,
+                         "status": status, "reason": f"protocol: {status} on this device"})
+        elif (task, dev) not in seen:
             rows.append({"task": task, "device": dev, "sessions": 0, "speedup_by_session": {}, "ratio_diff": None,
                          "status": "pending hardware", "reason": "no oracle result ingested"})
     return sorted(rows, key=lambda r: (r["task"], str(r["device"])))

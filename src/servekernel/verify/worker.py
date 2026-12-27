@@ -245,6 +245,44 @@ def _smi() -> str | None:
         return None
 
 
+def _temp_c(line: str | None) -> float | None:
+    try:
+        return float(line.split(",")[2])
+    except (AttributeError, IndexError, ValueError):
+        return None
+
+
+def _settled(temps: list, window: int, band: float) -> bool:
+    last = temps[-window:]
+    return len(last) == window and None not in last and max(last) - min(last) <= band
+
+
+def _soak(step, read, s: dict, clock=time.perf_counter) -> dict:
+    """Heat the GPU with a trusted load until its temperature stops moving, so that the first timing process does not run on a
+    cooler, faster card than the last. `step()` is about a second of load, `read()` one nvidia-smi line."""
+    t0, first, temps, line = clock(), None, [], None
+    while True:
+        step()
+        line = read()
+        first = first or line
+        temps.append(_temp_c(line))
+        dt, ok = clock() - t0, _settled(temps, int(s["window"]), float(s["temp_band_c"]))
+        if dt >= s["max_s"] or (dt >= s["min_s"] and ok):
+            return {"seconds": round(dt, 1), "settled": ok, "smi_start": first, "smi_end": line, "temps": temps}
+
+
+def _matmul_load(torch, dev):
+    a = torch.randn(4096, 4096, dtype=torch.float16, device=dev)
+
+    def step():
+        t0 = time.perf_counter()
+        while time.perf_counter() - t0 < 1.0:
+            for _ in range(4):
+                torch.matmul(a, a)
+            torch.cuda.synchronize()
+    return step
+
+
 BLOCKER_BYTES = 128 << 20      # one fill of this is ~0.5 ms on a T4; repeated until the launch latency is covered
 BLOCKER_MARGIN_S = 2.0e-4
 
@@ -320,15 +358,21 @@ def _run_torch_timing(job: dict, res: dict) -> None:
     if not env.cuda and not t.get("allow_cpu_timing"):
         res["fatal"] = "no CUDA device: refusing to produce timings (set timing.allow_cpu_timing for pipeline tests)"
         return
+    if env.cuda:
+        res["soak"] = _soak(_matmul_load(torch, env.dev), _smi, t["soak"])
+        torch.cuda.empty_cache()
     flush = torch.empty(int(t["flush_bytes"]), dtype=torch.int8, device=env.dev) if (env.cuda and t["flush_bytes"]) \
         else None
     timer = _CudaTimer(torch, env.dev, flush, float(t["blocker_cap_s"])) if env.cuda else None
     noop_buf = torch.zeros(1, device=env.dev)
     perf = time.perf_counter
-    rec, patched, off_stream = Recorder(), [], []
-    if env.cuda:
-        patched, off_stream = install_triton_hook(rec), _watch_streams(torch, rec)
+    from torch.profiler import ProfilerActivity, profile
+    rec = Recorder(job.get("allowed_ops", ()), job.get("banned_ops", ()))
+    patched = install_triton_hook(rec)
+    off_stream = _watch_streams(torch, rec) if env.cuda else []
     before = _fingerprint("torch")
+    rec.table = {k.removeprefix("torch.dispatch."): v for k, v in before.items() if k.startswith("torch.dispatch.")}
+    mode = make_dispatch_mode(rec)
     kmod = _load_module(job["kernel_path"], "candidate_kernel")
     bmod = _load_module(job["baseline_path"], "baseline_ref")
     kernel, baseline = kmod.kernel, bmod.baseline
@@ -366,15 +410,41 @@ def _run_torch_timing(job: dict, res: dict) -> None:
                 run_k()
                 run_b()
             env.sync()
+            rec.reset()
+            timed_launches: list = []
+            audit = {"audit_calls": 0, "audit_ops": {}, "audit_d2h": 0, "audit_launches": []}
 
             def pre(ins=ins):
                 jitter_inputs(torch, ins, rng)
 
-            def check(tag, ins=ins, last=last_outs, item=item):          # outside every timed region
+            def check(tag, ins=ins, last=last_outs, item=item, seen=timed_launches):          # outside every timed region
+                if tag == "k" and rec.launches not in seen:
+                    seen.append(list(rec.launches))
                 rec.reset()
                 if tag == "k" and not _plain_tensors(torch, [*ins, *last]):
                     item["tensor_tamper"] = True
                     raise RuntimeError("an input or output tensor is no longer a plain torch.Tensor (class replaced)")
+
+            def run_audit(ins=ins, a=audit):
+                """One recorded, untimed call that looks like a timed one: alternately queued behind the filler and on an idle GPU."""
+                pre()
+                rec.reset()
+                call = run_k if not env.cuda else (
+                    lambda: (timer.idle if a["audit_calls"] % 2 else timer.blocked)(run_k))
+                with profile(activities=[ProfilerActivity.CPU]) as prof, mode:
+                    call()
+                env.sync()
+                rec.ops.update(unrecorded_ops(prof.events(), rec.ops))
+                a["audit_calls"] += 1
+                a["audit_d2h"] += rec.d2h
+                for k, v in rec.ops.items():
+                    a["audit_ops"][k] = a["audit_ops"].get(k, 0) + v
+                if rec.launches not in a["audit_launches"]:
+                    a["audit_launches"].append(list(rec.launches))
+                rec.reset()
+
+            # position 2r is before the r-th pair of timed calls, 2r+1 between the two calls of that pair
+            audit_at = {int(x) for x in rng.choice(2 * int(t["reps"]), size=int(t["audit_calls"]), replace=False)}
 
             m = {f"{n}_{tag}": [] for n in ("event", "wall", "host", "idle_event", "queued") for tag in "kb"}
             if env.cuda:
@@ -389,7 +459,9 @@ def _run_torch_timing(job: dict, res: dict) -> None:
                 item["blocker_s"] = timer.cover(max(hosts))
             for r in range(int(t["reps"])):
                 order = (("k", run_k), ("b", run_b)) if r % 2 == 0 else (("b", run_b), ("k", run_k))
-                for tag, fn in order:
+                for pos, (tag, fn) in enumerate(order):
+                    if 2 * r + pos in audit_at:
+                        run_audit()
                     pre()
                     if env.cuda:
                         ev, queued = timer.blocked(fn)
@@ -408,7 +480,7 @@ def _run_torch_timing(job: dict, res: dict) -> None:
                         m[f"idle_event_{tag}"].append(iev)
                         m[f"wall_{tag}"].append(wl)
                         m[f"host_{tag}"].append(host)
-            item.update(m)
+            item.update(m, timed_launches=timed_launches, **audit)
             if env.cuda:
                 item["smi"] = _smi()
             pc = c.get("post")

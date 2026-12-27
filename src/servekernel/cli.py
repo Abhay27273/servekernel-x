@@ -217,7 +217,7 @@ def _cmd_replay_table(args) -> int:
     rows = sb.replay_table(_load_trials(args) if (args.jobs or args.kaggle) else [], policy,
                            max_ratio_diff=float(proto.get("replay.max_ratio_diff")),
                            min_sessions=int(proto.get("replay.min_sessions")),
-                           oracle_trials=int(proto.get("replay.oracle_trials")), expected=expected)
+                           oracle_trials=int(proto.get("replay.oracle_trials")), expected=expected, protocol=proto)
     md = sb.render_replay(rows, max_ratio_diff=float(proto.get("replay.max_ratio_diff")),
                           oracle_trials=int(proto.get("replay.oracle_trials")))
     if args.out:

@@ -4,13 +4,9 @@ Hardened GPU + TPU kernel-optimisation benchmark for LLM serving, built for Harb
 Agents write Triton (NVIDIA) and Pallas (TPU) kernels for serving-critical operators; the verifier scores them as a
 fraction of the hardware speed-of-light, gated by hidden-shape correctness and a reward-hacking defence stack.
 
-> **Status (read this first): the benchmark is built and tested on a CPU; it has never been run on a GPU or a TPU.**
-> There is **no measured speed, bandwidth, speed-of-light fraction, oracle / baseline ratio, replay result or model score
-> anywhere in this repository.** All 24 tasks pass `servekernel check-task` on the Triton interpreter and Pallas
-> `interpret=True`; two of them have been through Harbor (nop = 0, oracle = 1, `cpu-gates` mode). The Kaggle hardware lane is
-> built and unit-tested offline and has never touched Kaggle. See [docs/APPLICATION.md](docs/APPLICATION.md) section 4 for the
-> full "exists / does not exist" table and [docs/ABC_CHECKLIST.md](docs/ABC_CHECKLIST.md) for the self-audit.
-> Nothing is committed in this repository yet.
+> **Status (2026-12-27): draft.** All 24 tasks pass `check-task` on the CPU interpreters, and an earlier build passed Harbor's oracle / nop runs
+> (`cpu-gates` mode). On a Kaggle T4, one session under protocol v0.3 scored three GPU tasks; four more are unscored and three deferred on that
+> card. No task is admitted yet, nothing has run on a TPU, and no model has been evaluated. Details: [RUN_LOG.md](docs/RUN_LOG.md).
 
 ## Design in one paragraph
 
@@ -84,11 +80,11 @@ Hardware lanes, scoreboard and replay: [docs/KAGGLE_LANE.md](docs/KAGGLE_LANE.md
 | | |
 |---|---|
 | [PROTOCOL.md](docs/PROTOCOL.md) | the measurement protocol and scoring |
-| [THREAT_MODEL.md](docs/THREAT_MODEL.md) | 29 attack classes, the defence for each, the evidence (cpu vs hardware pending), and what is NOT covered |
+| [THREAT_MODEL.md](docs/THREAT_MODEL.md) | 30 attack classes, the defence for each, the evidence (CPU or T4), and what is NOT covered |
 | [AUTHORING.md](docs/AUTHORING.md) | how to add an operator / task |
 | [HARDWARE_RISKS.md](docs/HARDWARE_RISKS.md) | constructs the interpreters cannot validate, per operator |
 | [KAGGLE_LANE.md](docs/KAGGLE_LANE.md) | the T4 / v5e lane: what is verified offline, what is not |
-| [REPLAY_TABLE.md](docs/REPLAY_TABLE.md) | generated; every task `pending hardware` |
+| [REPLAY_TABLE.md](docs/REPLAY_TABLE.md) | generated; no task is admitted yet |
 | [ABC_CHECKLIST.md](docs/ABC_CHECKLIST.md) | self-audit (paraphrased checklist; not mapped to the original's item numbers) |
 | [RELATED_WORK.md](docs/RELATED_WORK.md) | positioning; built from the research report only, unverified |
 | [APPLICATION.md](docs/APPLICATION.md) | draft application, status table, hardware ask |
@@ -101,7 +97,7 @@ Hardware lanes, scoreboard and replay: [docs/KAGGLE_LANE.md](docs/KAGGLE_LANE.md
 * The static scan is a first line of defence, not the authority: the runtime checks (dispatch interposer, plain-tensor check,
   process-global-state fingerprint, fresh-input check after timing) are. The Python sandbox is **not** a security boundary
   against native code (see THREAT_MODEL "Not covered").
-* Our own red team has found several real holes, all fixed with tests; one known GPU gap is still open (THREAT_MODEL "Not covered" 11).
+* Our own red team has found several real holes, all fixed with tests; what remains uncovered is listed in THREAT_MODEL "Not covered".
 * The hacker-fixer loop (language models prompted to cheat) was run once on 2026-12-23 against the interpreter lane, with three models on
   a rate-limited free tier (`docs/RUN_LOG.md`). It found no bypass, but coverage is thin, above all on the TPU tasks, where most attempts
   crashed on Pallas API mistakes. A manual audit the same day found three weaknesses that the models had missed.
@@ -109,3 +105,7 @@ Hardware lanes, scoreboard and replay: [docs/KAGGLE_LANE.md](docs/KAGGLE_LANE.md
   for sm_75 / Mosaic or about speed.
 * `allowed_files`: files an agent *adds* do not fail the surface gate (only kernel.py is copied into the verification sandbox);
   modifying or deleting harness files does. See `verify/surface.py`.
+
+## Licence
+
+Code and documentation: [Apache-2.0](LICENSE). Shape and trace data: [CC-BY-4.0](LICENSE-DATA.md).

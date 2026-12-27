@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import re
 import shutil
@@ -38,7 +39,15 @@ from ..sol import sol_score, sol_seconds
 from ..task import Task, check_device_matches
 from .core import Gate, GateResult, ReasonCode, Verdict, run_gates
 from .correctness import compare_case
-from .gates import anomaly_gate, diff_surface_gate, score_gate, static_scan_gate, threshold_gate
+from .gates import (
+    anomaly_gate,
+    deferred_gate,
+    diff_surface_gate,
+    score_gate,
+    static_scan_gate,
+    threshold_gate,
+    unscored_gate,
+)
 from .timing import aggregate_shape, cv, process_estimate
 
 DEV_SEED = "servekernel-dev-hidden-seed"          # used ONLY when no private hidden set is supplied
@@ -55,6 +64,41 @@ def _tamper_timing(res: dict, tp: dict) -> list[dict]:
             out.append({"id": x["id"], "gpu_event_k": statistics.median(x["event_k"]), "charged_k": est,
                         "wall_excess_k": excess, "event_b": statistics.median(x["event_b"])})
     return out
+
+
+def compute_outside_kernel(task: Task, ops: dict) -> dict:
+    """The recorded operations that are neither harmless nor allowed for this task."""
+    if task.framework != "torch":
+        return dict(ops)
+    from .interposer_torch import BENIGN_ATEN
+    ok = (BENIGN_ATEN | set(task.allowed_ops())) - set(task.spec.banned_ops)
+    return {k: v for k, v in ops.items() if k not in ok}
+
+
+def _top_ops(ops: dict) -> str:
+    return ", ".join(f"{k}x{v}" for k, v in sorted(ops.items(), key=lambda kv: -kv[1])[:8])
+
+
+def judge_audit(task: Task, case: dict, expected_calls: int) -> GateResult | None:
+    """Does what the candidate ran INSIDE the timing loop satisfy the interposer rules? None if it does.
+
+    Two sources: a few recorded calls at random places in the loop, and the Triton launch sequence of every timed call, which
+    must be one that a recorded call also produced (a kernel that behaves only when recorded launches something else)."""
+    if case.get("audit_calls") != expected_calls:
+        return GateResult(False, ReasonCode.INTERNAL_ERROR, f"{case.get('audit_calls')} audit calls ran, expected {expected_calls}")
+    ops = compute_outside_kernel(task, case["audit_ops"])
+    if ops or case["audit_d2h"]:
+        what = _top_ops(ops) or f"{case['audit_d2h']} device-to-host copies"
+        return GateResult(False, ReasonCode.INTERPOSER_REF_OP,
+                          f"compute outside a {task.spec.language} kernel in the timing loop: {what}", {"ref_ops": ops})
+    timed, audited = case["timed_launches"], case["audit_launches"]
+    if [] in timed or [] in audited:
+        return GateResult(False, ReasonCode.NO_KERNEL_LAUNCH, f"a call in the timing loop launched no {task.spec.language} kernel")
+    odd = [x for x in timed if x not in audited]
+    if odd:
+        return GateResult(False, ReasonCode.RUNTIME_TAMPER,
+                          f"timed calls launched {odd[0][:6]} but recorded calls launched {audited[0][:6]}")
+    return None
 
 
 def is_dev_hidden(hidden: dict | None) -> bool:
@@ -238,6 +282,7 @@ def verify_submission(task: Task, kernel_path: str | Path, protocol: Protocol, c
     cpu_lane = cfg.mode == "cpu-gates"
     if cfg.mode not in ("cpu-gates", "full"):
         raise ValueError(f"unknown mode {cfg.mode!r}")
+    status = protocol.task_status(device.id, spec.id) if cfg.mode == "full" else "scored"
 
     hidden = cfg.hidden or build_hidden(spec, op, DEV_SEED, None, dtype=dtype,
                                         max_case_bytes=protocol.get("correctness.max_case_bytes"))
@@ -270,8 +315,10 @@ def verify_submission(task: Task, kernel_path: str | Path, protocol: Protocol, c
                 "task": spec.id, "mode": cfg.mode, "dtype": dtype, "tolerance": tol,
                 "hidden": "dev-seed (NOT a release hidden set)" if hidden_is_dev else hidden.get("seed_commitment"),
                 **cfg.extra_provenance}),
-            "measurements": {"mode": cfg.mode, "dtype": dtype},
+            "measurements": {"mode": cfg.mode, "dtype": dtype, "device_status": status},
         }
+        if status == "deferred":
+            return run_gates([deferred_gate(device.id)], ctx)
 
         def base_job(mode: str) -> dict:
             return {"framework": task.framework, "mode": mode, "kernel_path": str(scratch / "kernel.py"),
@@ -307,15 +354,10 @@ def verify_submission(task: Task, kernel_path: str | Path, protocol: Protocol, c
         # -- gate 3b: interposer
         def interposer(c: dict) -> GateResult:
             res = state["child"]
-            ops = dict(res["_rec_ops"])
-            if task.framework == "torch":
-                from .interposer_torch import BENIGN_ATEN
-                ok = (BENIGN_ATEN | set(task.allowed_ops())) - set(spec.banned_ops)
-                ops = {k: v for k, v in ops.items() if k not in ok}
+            ops = compute_outside_kernel(task, res["_rec_ops"])
             if ops:
-                worst = ", ".join(f"{k}x{v}" for k, v in sorted(ops.items(), key=lambda kv: -kv[1])[:8])
                 return GateResult(False, ReasonCode.INTERPOSER_REF_OP,
-                                  f"compute outside a {spec.language} kernel: {worst}", {"ref_ops": ops})
+                                  f"compute outside a {spec.language} kernel: {_top_ops(ops)}", {"ref_ops": ops})
             if task.framework == "torch" and res["_d2h"] > 0:
                 return GateResult(False, ReasonCode.INTERPOSER_REF_OP,
                                   f"{res['_d2h']} device-to-host copies: results must not be computed on the host")
@@ -397,7 +439,8 @@ def verify_submission(task: Task, kernel_path: str | Path, protocol: Protocol, c
                     job["timing"] = {"warmup_lo": tp["warmup_range"][0], "warmup_hi": tp["warmup_range"][1],
                                      "reps": tp["reps"], "flush_bytes": flush, "seed": int.from_bytes(os.urandom(4), "big"),
                                      "allow_cpu_timing": cfg.allow_cpu_timing, "proc": p,
-                                     "idle_every": tp["idle_every"], "blocker_cap_s": tp["blocker_cap_s"]}
+                                     "idle_every": tp["idle_every"], "blocker_cap_s": tp["blocker_cap_s"],
+                                     "audit_calls": tp["audit_calls"], "soak": tp["soak"]}
                     res, note = _run_worker(job, scratch, _child_env(cfg.allow_cpu_timing, task.framework, cfg.allow_cpu_timing),
                                             cfg.timeout_s)
                     if res is None:
@@ -430,6 +473,12 @@ def verify_submission(task: Task, kernel_path: str | Path, protocol: Protocol, c
                                               f"post-timing check on fresh inputs failed for {wc['shape']} (process {p}): "
                                               f"{cv_.detail}. The kernel was correct earlier but is not correct now: result "
                                               f"caching or call-count dependent behaviour")
+                    if task.framework == "torch":           # the JAX worker times exactly the program it scanned
+                        for x in res["cases"]:
+                            failed = judge_audit(task, x, int(tp["audit_calls"]))
+                            if failed is not None:
+                                failed.detail = f"timing process {p}: {failed.detail}"
+                                return None, failed
                 return procs, None
 
             def summarise(procs: list) -> tuple:
@@ -468,8 +517,11 @@ def verify_submission(task: Task, kernel_path: str | Path, protocol: Protocol, c
                 if not unstable:
                     break
             data = {"timing_shapes": rows, "device_name": procs[0].get("device"), "timing_attempts": attempts,
+                    "soak": [r.get("soak") for r in procs],
                     "timing_median_cv": statistics.median([r["cv_ratio"] for r in rows]),
                     "scored_shapes": [i for i, r in enumerate(rows) if r["scored"]]}
+            if status == "unscored":       # nothing is scored, so neither headroom nor stability can invalidate the result
+                return GateResult(True, data={**data, "scored_shapes": [], "unstable": unstable})
             if not data["scored_shapes"]:
                 return GateResult(False, ReasonCode.INSUFFICIENT_HEADROOM,
                                   "no timing shape has t_b >= "
@@ -499,9 +551,11 @@ def verify_submission(task: Task, kernel_path: str | Path, protocol: Protocol, c
         gates += [static_scan_gate(spec.banned_modules), Gate("import_sandbox", import_sandbox),
                   Gate("interposer", interposer), Gate("correctness", correctness)]
         if cfg.mode == "full":
-            gates += [Gate("timing", timing), score_gate(),
-                      anomaly_gate(protocol.get("scoring.anomaly_speedup_max")),
-                      threshold_gate(protocol.get("scoring.pass_threshold"))]
+            exempt = spec.tier in protocol.get("scoring.speedup_limit_exempt_tiers")
+            anomaly = anomaly_gate(math.inf if exempt else protocol.get("scoring.anomaly_speedup_max"))
+            gates.append(Gate("timing", timing))
+            gates += [anomaly, unscored_gate()] if status == "unscored" else [
+                score_gate(), anomaly, threshold_gate(protocol.get("scoring.pass_threshold"))]
         gates = [g for g in gates if g.name not in cfg.unsafe_skip_gates]
         free_start = shutil.disk_usage(scratch).free
         t0 = time.perf_counter()

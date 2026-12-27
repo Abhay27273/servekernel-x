@@ -75,6 +75,23 @@ def anomaly_gate(max_speedup: float, sol_slack: float = 1.0) -> Gate:
     return Gate("anomaly", fn)
 
 
+def deferred_gate(device_id: str) -> Gate:
+    return Gate("device_status", lambda ctx: GateResult(
+        False, ReasonCode.TASK_DEFERRED, f"the protocol defers this task on {device_id}: it is not measured there"))
+
+
+def unscored_gate() -> Gate:
+    """Last gate for a task the protocol does not score on this device. A pass means "all integrity and correctness gates held",
+    as in cpu-gates mode. S is reported under another name so that nothing downstream can mistake it for a score."""
+    def fn(ctx: dict) -> GateResult:
+        rows = _timing_rows(ctx["measurements"])
+        ss = [sol_score(r["t_b"], r["t_k"], r["t_sol"]) for r in rows if r["t_b"] > r["t_sol"]]
+        sps = [speedup(r["t_b"], r["t_k"]) for r in rows]
+        return GateResult(True, data={"S_unscored": sum(ss) / len(ss) if ss else None,
+                                      "speedup": math.exp(sum(math.log(x) for x in sps) / len(sps))})
+    return Gate("unscored", fn)
+
+
 def threshold_gate(threshold: float) -> Gate:
     def fn(ctx: dict) -> GateResult:
         s = ctx["measurements"]["S"]

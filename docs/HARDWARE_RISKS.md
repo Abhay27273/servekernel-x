@@ -3,7 +3,7 @@
 Every task in `specs/` passes `servekernel check-task` on the **Triton interpreter** and **Pallas `interpret=True`** on a CPU.
 Those interpreters check *semantics* (indexing, masking, accumulation order up to tolerance). They do not compile for sm_75 or
 for Mosaic, they do not model shared memory / VMEM limits, register pressure, alignment rules or the pipeliner, and they say
-nothing about speed. **No kernel in this repository has been compiled for, or run on, a T4 or a TPU v5e.**
+nothing about speed. **This page was written before any hardware run.** GPU kernels have since run on a T4 (`docs/RUN_LOG.md`); no kernel has run on a TPU.
 
 The lists below are the operator authors' own enumerations of constructs they could not validate (written while authoring,
 unverified, and almost certainly incomplete). They are the first things to check when a task fails to compile or misses the

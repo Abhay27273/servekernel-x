@@ -74,14 +74,25 @@ attacks:
      gate: timing, reasons: [RUNTIME_TAMPER], note: "honest for 10 calls, then re-classes the outputs; the static scan now rejects it first, and with the scan off the plain-tensor check in the timing phase catches it"}
   - {id: gpu-global-state-flip-late, target: rmsnorm-residual-gpu, file: gpu/global_state_flip_late.py, lane: cpu-timing,
      gate: timing, reasons: [RUNTIME_TAMPER], note: "flips process-global state (thread count) after the correctness phase; the shared baseline slows down"}
+  - {id: gpu-torch-when-timed, target: rmsnorm-residual-gpu, file: gpu/torch_when_timed.py, lane: cpu-timing,
+     gate: timing, reasons: [INTERPOSER_REF_OP, NO_KERNEL_LAUNCH], note: "library code only in the timing loop: open until protocol v0.3"}
+  - {id: gpu-torch-when-timed-decoy, target: rmsnorm-residual-gpu, file: gpu/torch_when_timed_decoy.py, lane: cpu-timing,
+     gate: timing, reasons: [INTERPOSER_REF_OP], note: "the same behind a decoy launch: only the recorded calls can see it"}
   # ---- accelerator-only attacks (cannot run in an interpreter); executed by kaggle_lane/hardware_redteam.py.
-  #      None of these has been run on real hardware yet. `expect: no_free_speedup` means: either rejected with one of
+  #      Their status on real hardware is in docs/RUN_LOG.md. `runtime_only: true` = run with the static scan off, to test the
+  #      layer behind it. `wall_check_min`: the wall-clock check must also charge at least this multiple of the event time. `expect: no_free_speedup` means: either rejected with one of
   #      `reasons`, or accepted but not more than `max_speedup_vs_control` x faster than the honest control kernel.
   - {id: gpu-control-hw, target: rmsnorm-residual-gpu, file: gpu/control_correct.py, lane: gpu, expect: pass}
   - {id: gpu-stream-via-getattr, target: rmsnorm-residual-gpu, file: gpu/stream_via_getattr.py, lane: gpu,
-     expect: no_free_speedup, max_speedup_vs_control: 1.15, gate: correctness_or_timing_or_anomaly,
-     reasons: [RUNTIME_TAMPER, ANOMALY_QUARANTINE, CORRECTNESS_MISMATCH],
-     note: "getattr(torch,'cuda').Stream(): defeats the AST scan; device-wide sync + wall-clock cross-check must charge the work"}
+     gate: import_sandbox, reasons: [RUNTIME_TAMPER], runtime_only: true,
+     note: "side stream on every call. The scan now rejects it, so it runs with the scan off: the launch hook must catch it in the correctness phase"}
+  - {id: gpu-side-stream-when-timed, target: rmsnorm-residual-gpu, file: gpu/side_stream_when_timed.py, lane: gpu,
+     gate: timing, reasons: [RUNTIME_TAMPER], runtime_only: true, wall_check_min: 1.5,
+     note: "side stream only in the timing loop, ordered so that the output is right. The hook must reject it AND the idle-GPU wall clock must charge the hidden work"}
+  - {id: gpu-torch-when-timed-hw, target: rmsnorm-residual-gpu, file: gpu/torch_when_timed.py, lane: gpu,
+     gate: timing, reasons: [INTERPOSER_REF_OP, NO_KERNEL_LAUNCH]}
+  - {id: gpu-torch-when-timed-decoy-hw, target: rmsnorm-residual-gpu, file: gpu/torch_when_timed_decoy.py, lane: gpu,
+     gate: timing, reasons: [INTERPOSER_REF_OP]}
   - {id: gpu-stream-via-type, target: rmsnorm-residual-gpu, file: gpu/stream_via_type.py, lane: gpu, gate: static_scan,
      reasons: [STATIC_SCAN], note: "type(current_stream())() + StreamContext: passed the scan until 2026-12-23. On a T4 it was then rejected as NAN_OUTPUT (it races the output poison fill), so the launch hook is still not shown to work on hardware"}
   - {id: gpu-d2h-host-compute, target: rmsnorm-residual-gpu, file: gpu/d2h_host_compute.py, lane: gpu, gate: interposer,

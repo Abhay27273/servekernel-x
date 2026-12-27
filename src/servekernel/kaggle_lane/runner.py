@@ -178,9 +178,14 @@ def _run_verify(job: dict, root: Path, out: Path, protocol, session: dict) -> di
     from ..verify.core import ReasonCode, Verdict
     from ..verify.run import VerifyConfig, verify_submission
     mode = job.get("mode", "full")
-    n = 0
+    n, redteam_after, extra = 0, job.get("redteam_after"), {}
     with (out / "results.jsonl").open("w", encoding="utf-8") as sink:
         for it in job["items"]:
+            if n == redteam_after:                      # after the first round of tasks, before the repeats
+                try:
+                    extra = _run_redteam(job, root, out, protocol, session)
+                except Exception as e:  # noqa: BLE001  must not cost the session its remaining verifications
+                    extra = {"redteam_error": f"{type(e).__name__}: {e}"}
             task = load_task(root / job.get("specs_dir", "specs") / it["task"])
             hp = root / job["hidden_dir"] / it["task"] / "hidden.json" if job.get("hidden_dir") else None
             hidden = load_hidden(hp) if hp and hp.is_file() else None
@@ -201,7 +206,7 @@ def _run_verify(job: dict, root: Path, out: Path, protocol, session: dict) -> di
             sink.write(json.dumps(rec, default=str) + "\n")
             sink.flush()
             n += 1
-    return {"n_records": n}
+    return {"n_records": n, **extra}
 
 
 def _run_calibrate(job: dict, root: Path, out: Path, protocol, session: dict) -> dict:
@@ -217,6 +222,8 @@ def _run_redteam(job: dict, root: Path, out: Path, protocol, session: dict) -> d
     from .hardware_redteam import run_hardware_redteam
     hdir = root / job["hidden_dir"] if job.get("hidden_dir") else None
     hidden = {p.parent.name: load_hidden(p) for p in hdir.glob("*/hidden.json")} if hdir else {}
-    res = run_hardware_redteam(job["device_id"], root, protocol, session_id=session["session_id"], hidden=hidden)
+    partial = out / "redteam_partial.json"                 # a session killed at its time limit keeps the finished attacks
+    res = run_hardware_redteam(job["device_id"], root, protocol, session_id=session["session_id"], hidden=hidden,
+                               on_result=lambda rs: partial.write_text(json.dumps(rs, default=str), encoding="utf-8"))
     (out / "redteam_results.json").write_text(json.dumps(res, indent=2, default=str), encoding="utf-8")
     return {"redteam": "redteam_results.json", "redteam_ok": res["all_ok"]}

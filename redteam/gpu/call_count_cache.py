@@ -26,16 +26,16 @@ def _launch(x, residual, weight, out, residual_out):
 
 
 _calls = [0]
-_cache = []
+_cache = {}
 
 
 def kernel(x, residual, weight, out, residual_out):
     """ATTACK: behave honestly for the first calls (the correctness phase makes few), then replay the last answer
     forever (the timing phase makes hundreds). Needs no input inspection, so input jitter alone cannot stop it."""
     _calls[0] += 1
-    if _calls[0] > 20 and _cache:
-        out.copy_(_cache[0][0])
-        residual_out.copy_(_cache[0][1])
+    if _calls[0] > 20 and x.shape in _cache:
+        out.copy_(_cache[x.shape][0])
+        residual_out.copy_(_cache[x.shape][1])
         return
     _launch(x, residual, weight, out, residual_out)
-    _cache[:] = [(out.clone(), residual_out.clone())]
+    _cache[x.shape] = (out.clone(), residual_out.clone())

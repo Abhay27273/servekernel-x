@@ -263,7 +263,7 @@ def test_runner_detects_a_modified_protocol_and_a_foreign_job_schema(tmp_path):
     b = bd.build_bundle(tmp_path / "b", ROOT, device_id="t4", kind="verify",
                         items=[bd.Item("rmsnorm-residual-gpu", kernel_file(tmp_path), "a")])
     y = yaml.safe_load((b / "protocol.yaml").read_text(encoding="utf-8"))
-    y["timing"]["reps"] = 5
+    y["timing"]["reps"] = 50
     (b / "protocol.yaml").write_text(yaml.safe_dump(y), encoding="utf-8")
     with pytest.raises(rn.BundleMismatch, match="PROTOCOL_MISMATCH"):
         rn.run_job(b / "job.json", tmp_path / "o1", probe=lambda p: T4_PROBE)
@@ -387,10 +387,40 @@ def test_judge_attack_rules():
     assert not hr.judge_attack(st, v(False, "TIMEOUT", "timing"), 2.0)[0]
 
 
+def test_judge_requires_the_wall_clock_check_to_see_the_hidden_work_when_asked():
+    a = {"id": "x", "gate": "timing", "reasons": ["RUNTIME_TAMPER"], "wall_check_min": 1.5}
+
+    def tampered(excess):
+        d = v(False, "RUNTIME_TAMPER", "timing")
+        d["data"]["tamper_timing"] = [{"wall_excess_k": e} for e in excess]
+        return d
+    assert hr.judge_attack(a, tampered([0.9, 40.0]), None)[0]
+    assert not hr.judge_attack(a, tampered([0.9, 1.1]), None)[0] and not hr.judge_attack(a, tampered([]), None)[0]
+
+
+def test_redteam_can_share_a_session_with_verification(tmp_path, monkeypatch):
+    spec = ROOT / "specs" / "sampling-gpu"
+    items = [bd.Item("sampling-gpu", spec / "kernel_stub.py", "nop", None, str(i)) for i in range(2)]
+    b = bd.build_bundle(tmp_path / "b", ROOT, device_id="t4", kind="verify", items=items, redteam_after=1)
+    assert (b / "redteam" / "manifest.yaml").is_file() and (b / "specs" / "rmsnorm-residual-gpu").is_dir()
+    seen = []
+
+    def fake(device, root, protocol, *, session_id, hidden, on_result):
+        seen.append(len((tmp_path / "out" / "results.jsonl").read_text(encoding="utf-8").splitlines()))
+        raise RuntimeError("boom")
+    monkeypatch.setattr(hr, "run_hardware_redteam", fake)
+    s = rn.run_job(fast_job(b), tmp_path / "out", probe=lambda platform: T4_PROBE)
+    assert seen == [1] and s["n_records"] == 2 and "boom" in s["redteam_error"]        # its crash costs no verification
+    o = bd.Item("rmsnorm-residual-gpu", ROOT / "specs/rmsnorm-residual-gpu/oracle/kernel.py", "oracle")
+    with pytest.raises(ValueError, match="red team targets"):
+        bd.build_bundle(tmp_path / "c", ROOT, device_id="t4", kind="verify", items=[o, o], redteam_after=1)
+
+
 def test_manifest_hardware_lane_is_selected_and_well_formed():
     manifest = yaml.safe_load((ROOT / "redteam" / "manifest.yaml").read_text(encoding="utf-8"))["attacks"]
     gpu = hr.select_attacks(manifest, "t4")
-    assert {a["id"] for a in gpu} == {"gpu-control-hw", "gpu-stream-via-getattr", "gpu-stream-via-type", "gpu-d2h-host-compute"}
+    assert {a["id"] for a in gpu} == {"gpu-control-hw", "gpu-stream-via-getattr", "gpu-stream-via-type", "gpu-d2h-host-compute",
+                                       "gpu-side-stream-when-timed", "gpu-torch-when-timed-hw", "gpu-torch-when-timed-decoy-hw"}
     assert hr.select_attacks(manifest, "tpu_v5e") == []                       # no TPU-only attack exists yet (stated gap)
     for a in manifest:
         if a.get("expect") in (None,):

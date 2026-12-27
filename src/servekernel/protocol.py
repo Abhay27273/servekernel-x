@@ -12,8 +12,9 @@ import yaml
 
 _REQUIRED = {
     "timing": ("warmup_range", "reps", "processes", "cv_max", "max_attempts", "idle_every", "blocker_cap_s",
-               "host_launch_cap_s"),
-    "scoring": ("pass_threshold", "sol_mode", "anomaly_speedup_max", "milestone_bins", "min_headroom"),
+               "host_launch_cap_s", "audit_calls", "soak"),
+    "scoring": ("pass_threshold", "sol_mode", "anomaly_speedup_max", "milestone_bins", "min_headroom",
+                "speedup_limit_exempt_tiers", "device_status"),
     "correctness": ("distributions", "poison_nan", "guard_band_elems", "max_case_bytes"),
     "replay": ("max_ratio_diff", "min_sessions", "oracle_trials"),
     "stats": ("bootstrap_resamples", "ci", "k_trials"),
@@ -48,6 +49,13 @@ class Protocol:
             cur = cur[part]
         return cur
 
+    def task_status(self, device_id: str, task_id: str) -> str:
+        """"scored" | "unscored" (gates and timing only, no S) | "deferred" (not timed on this device)."""
+        for status, tasks in (self.get("scoring.device_status").get(device_id) or {}).items():
+            if task_id in tasks:
+                return status
+        return "scored"
+
 
 def validate(data: dict) -> None:
     problems: list[str] = []
@@ -73,6 +81,16 @@ def validate(data: dict) -> None:
             problems.append("timing.max_attempts must be >= 1 and timing.idle_every in [1, reps]")
         if t["blocker_cap_s"] <= 0 or t["host_launch_cap_s"] < 0:
             problems.append("timing.blocker_cap_s must be > 0 and timing.host_launch_cap_s >= 0")
+        if not 1 <= t["audit_calls"] <= t["reps"]:
+            problems.append("timing.audit_calls must be in [1, reps]")
+        k = t["soak"]
+        if not (isinstance(k, dict) and {"min_s", "max_s", "window", "temp_band_c"} <= set(k)
+                and 0 <= k["min_s"] <= k["max_s"] and k["window"] >= 2 and k["temp_band_c"] >= 0):
+            problems.append("timing.soak needs 0 <= min_s <= max_s, window >= 2 and temp_band_c >= 0")
+        for dev, groups in s["device_status"].items():
+            listed = [x for g in groups.values() for x in g]
+            if set(groups) - {"unscored", "deferred"} or len(set(listed)) != len(listed):
+                problems.append(f"scoring.device_status.{dev} may only list each task once, under unscored or deferred")
         if s["min_headroom"] <= 1:
             problems.append("scoring.min_headroom must be > 1")
         if not 0 < s["pass_threshold"] < 1:

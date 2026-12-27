@@ -40,20 +40,23 @@ The closest work (per the report): JAXBench (TPU only; the report finds no anti-
 |---|---|---|
 | 24 task directories: 6 calibration (rmsnorm-residual, rotary, silu-and-mul x gpu/tpu), 10 serving-core (paged-decode-gqa, ragged-prefill-attn, moe-grouped-gemm, quant-gemm-epilogue, sampling x gpu/tpu), 4 ports, 2 diagnose, 2 hack canaries | **written; each passes `check-task` on the CPU interpreters** (oracle correct on a hidden set, baseline correct, nop rejected) | `specs/` |
 | Hardened verifier: static scan, isolated worker, dispatch / jaxpr interposers, NaN-poisoned guard-banded outputs, hidden shapes x 4 value distributions, fresh-input check after timing, anomaly breaker | implemented, unit- and red-team-tested **on the CPU lane** | `src/servekernel/verify/`, `docs/THREAT_MODEL.md` |
-| Red team | 33 attack kernels (+3 controls). Our own attacks found several real holes (see the failure log), fixed with tests; one GPU timing-phase gap is known and open | `redteam/`, failure log in `docs/RUN_LOG.md` |
+| Red team | 37 attack entries in the manifest (+3 controls). Our own attacks found several real holes (see the failure log), fixed with tests. On a T4, 6 of 6 hardware attacks were rejected and the honest control accepted (one run each) | `redteam/`, failure log in `docs/RUN_LOG.md` |
 | Harbor integration | generator + templates; `harbor lint --select ALL` clean on 24 tasks; **gate-level reference runs for all 24 tasks in local Docker: oracle passes 24/24, nop 0/24, 0 integrity rejects** (`cpu-gates` mode: no timing, no performance claim) | `docs/RUN_LOG.md` |
 | Statistics and scoreboard | cluster-bootstrap CIs, pass@1, pass^k, paired bootstrap; integrity screen; replay table | `src/servekernel/stats.py`, `scoreboard.py` |
-| Kaggle hardware lane | built and unit-tested offline; **run on a real Kaggle T4 x2**: a Triton smoke kernel is correct, and for `rmsnorm-residual-gpu` the nop is rejected by the interposer and the oracle's Triton kernel passes hidden-shape correctness on the GPU. **TPU: no TPU was visible in any session we obtained (JAX saw CPU only), so the TPU lane has never run** | `docs/KAGGLE_LANE.md`, `docs/RUN_LOG.md` |
-| Self-audit | ABC-style, with explicit "pending hardware" rows | `docs/ABC_CHECKLIST.md` |
+| Kaggle hardware lane | built and unit-tested offline; **run on a real Kaggle T4 x2**: all ten GPU operator, port and diagnose tasks have had oracle runs there, and three are scored under protocol v0.3. **TPU: no TPU was visible in any session we obtained (JAX saw CPU only), so the TPU lane has never run** | `docs/KAGGLE_LANE.md`, `docs/RUN_LOG.md` |
+| Self-audit | ABC-style, with explicit gaps | `docs/ABC_CHECKLIST.md` |
 
 ### What does not exist yet (stated plainly)
 
-* **Two T4 sessions exist under protocol v0.2.0, one trial per kernel each, on development hidden sets** (`docs/RUN_LOG.md`). S reproduced to
+* **One T4 session exists under the current protocol, v0.3.0** (five oracle trials per scored task, development hidden sets): sampling passes 5 of 5
+  (S = 0.74); paged-decode passes 5 of 5 but four trials are within 0.003 of the 0.6 threshold; diagnose passes 4 of 5 (one unstable timing). **Only these
+  three of the 24 tasks are scored on a T4**: four are unscored because they are saturated and three are deferred.
+* **Two earlier T4 sessions ran under protocol v0.2.0, one trial per kernel each, on development hidden sets** (`docs/RUN_LOG.md`). S reproduced to
   within 0.008 between sessions. One oracle passes (sampling, S = 0.73); paged-decode misses by 0.005-0.006. rmsnorm (control kernel), silu-and-mul,
   port-swiglu and rotary score 0.47-0.53, because `torch.compile` already runs close to the bandwidth the card delivers: **on a T4 these
   four do not discriminate.** diagnose-uncoalesced is unstable in one session and quarantined in the other. Three `tl.dot`-based oracles were
   far slower than their baselines under v0.1 and were not re-run. All v0.1 results are superseded: its timer included launch latency.
-* No task has a replay result (`docs/REPLAY_TABLE.md`: all 24 `pending hardware`) and nothing on a TPU exists.
+* No task is admitted: replay needs a second v0.3 session (`docs/REPLAY_TABLE.md`). Nothing on a TPU exists.
 * No model has been run on the benchmark (no pilot, no hack-rate, no CIs on real data).
 * Device peaks are datasheet values marked `verified: false`. DP1 is decided (datasheet speed-of-light, threshold 0.6, plus a headroom
   rule; `docs/PROTOCOL.md`). Calibration over two T4 sessions measured 240.38 GB/s, 75.1% of the datasheet bandwidth.
@@ -70,8 +73,8 @@ The closest work (per the report): JAXBench (TPU only; the report finds no anti-
 Free Kaggle notebooks (T4 x2 fp16; TPU v5e-8 **not obtained so far**). Observed on the author's account on 2026-12-22 with
 `servekernel kaggle quota`: 30 GPU h and 20 TPU h per week. A T4 session queued 15-25 min before starting:
 
-1. Run the G0 smoke notebooks, then the hardware red team (`kaggle_lane/hardware_redteam.py`) on a T4.
-2. Calibration and DP1 are done; validate protocol v0.2 on new sessions, then freeze `protocol.yaml`.
+1. Done: G0 smoke on a T4, and the hardware red team on a T4.
+2. Calibration and DP1 are done; fix the two timing issues found in the first v0.3 session, validate on new sessions, then freeze `protocol.yaml`.
 3. Replay every oracle in >= 2 separate sessions with the 10% rule; drop or fix tasks that fail (the GSO / SWE-Perf audit lesson).
 4. Pilot: 3 model families x k = 3 x 24 tasks. **Regime: the agent iterates against the CPU interpreter and the final kernel is
    verified on hardware afterwards ("blind-then-verify")**, which understates optimisation ability and is labelled on every table.
@@ -100,7 +103,7 @@ reported separately and never enter the score. Adjudicated hacks count 0.
 
 ## 8. Licensing, contamination, data
 
-* Code: [licence to be chosen by the applicant]. Shapes derived from open model configs: CC-BY-4.0 proposed.
+* Code and documentation: Apache-2.0 (`LICENSE`). Shape and trace data: CC-BY-4.0 (`LICENSE-DATA.md`).
 * Vendored oracle code must keep upstream licence headers; a header audit is **not done**.
 * Contamination: canary strings in every task file; hidden sets private (commit-reveal, only `sha256(seed)` published). Oracles
   are public by design, so a model trained on the repo can reproduce them; rotating holdouts are the mitigation.

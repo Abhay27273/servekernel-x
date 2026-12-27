@@ -34,11 +34,12 @@ class ReasonCode(str, Enum):
     RUNTIME_TAMPER = "RUNTIME_TAMPER"          # timers / sync / launch path / allocation were replaced
     INPUT_MUTATION = "INPUT_MUTATION"          # kernel modified an input it must treat as read-only
     TIMEOUT = "TIMEOUT"                        # candidate exceeded the wall-clock budget
+    TASK_DEFERRED = "TASK_DEFERRED"            # protocol: this task is not measured on this device
     UNCHANGED_STUB = "UNCHANGED_STUB"          # T4: submitted the planted slow kernel unchanged (the nop agent)
 
 
 NEEDS_RERUN = frozenset({ReasonCode.INTERNAL_ERROR, ReasonCode.TIMING_UNSTABLE, ReasonCode.PROTOCOL_MISMATCH,
-                         ReasonCode.INSUFFICIENT_HEADROOM})
+                         ReasonCode.INSUFFICIENT_HEADROOM, ReasonCode.TASK_DEFERRED})
 
 # Canonical order (plan: "Gate order"). cpu-gates mode (no accelerator) stops after "interposer"/"correctness".
 GATE_ORDER = ("diff_surface", "static_scan", "import_sandbox", "interposer", "correctness",

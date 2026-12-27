@@ -32,3 +32,13 @@ def test_headroom_constant_matches_its_derivation():
     from servekernel.sol import sol_score
     h, thr = PROTO.get("scoring.min_headroom"), PROTO.get("scoring.pass_threshold")
     assert sol_score(h, 1 / 0.751, 1.0) >= thr > sol_score(h - 0.01, 1 / 0.751, 1.0)
+
+
+def test_diagnose_tasks_may_exceed_the_speedup_limit_but_not_the_speed_of_light():
+    import math
+    assert PROTO.get("scoring.speedup_limit_exempt_tiers") == ["T4"]
+    fast = {"t_b": 30.0, "t_k": 1.1, "t_sol": 1.0}
+    assert not anomaly_gate(10.0).fn(_ctx(fast)).passed
+    assert anomaly_gate(math.inf).fn(_ctx(fast)).passed
+    r = anomaly_gate(math.inf).fn(_ctx({**fast, "t_k": 0.9}))
+    assert r.reason == ReasonCode.ANOMALY_QUARANTINE and "BELOW_SPEED_OF_LIGHT" in r.detail

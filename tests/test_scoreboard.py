@@ -303,3 +303,20 @@ def test_list_command_filters_by_track_tier_and_hides_canaries_by_default(capsys
     assert out.count("[canary]") == 2 and "2 task(s)" in out
     assert main(["list", "--specs", str(ROOT / "specs"), "--include-canary"]) == 0
     assert "24 task(s)" in capsys.readouterr().out
+
+
+def test_unscored_and_deferred_tasks_never_enter_a_score():
+    un = verdict("rotary-gpu", S=None)
+    un["data"].update(device_status="unscored", speedup=3.0)
+    bad = verdict("silu-and-mul-gpu", passed=False, reason="CORRECTNESS_MISMATCH", S=None)
+    bad["data"]["device_status"] = "unscored"
+    de = verdict("moe-grouped-gemm-gpu", passed=False, reason="TASK_DEFERRED", S=None, needs_rerun=True)
+    de["data"]["device_status"] = "deferred"
+    rep = run([T("rotary-gpu", un), T("silu-and-mul-gpu", bad), T("moe-grouped-gemm-gpu", de), T("sampling-gpu", verdict("sampling-gpu"))])
+    m = rep.models["agentA/m1"]
+    assert m["n_tasks"] == 1 and m["mean_S"]["point"] == pytest.approx(0.8)
+    assert rep.gate_only["agentA/m1"]["n"] == 2 and rep.gate_only["agentA/m1"]["gate_pass"] == 1
+    assert len(rep.queues["deferred"]) == 1 and not rep.queues["needs_rerun"]
+    rows = sb.replay_table([T("rotary-gpu", un, agent="oracle")], POLICY, max_ratio_diff=0.1, min_sessions=2, oracle_trials=2,
+                           expected=[("rotary-gpu", "t4"), ("moe-grouped-gemm-gpu", "t4")], protocol=PROTO)
+    assert [r["status"] for r in rows] == ["deferred", "unscored"]

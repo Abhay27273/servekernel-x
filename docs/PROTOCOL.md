@@ -1,4 +1,4 @@
-# Measurement and scoring protocol (v0.3.0, DRAFT)
+# Measurement and scoring protocol (v0.4.0, DRAFT)
 
 `protocol.yaml` is the single source of truth for every constant below. Its SHA-256 (of the parsed content) is stamped
 on each result and ingestion rejects a mismatch (`PROTOCOL_MISMATCH`). The status is **draft** until the Week-1 exit gate
@@ -115,9 +115,12 @@ A failed gate gives reward 0 and a reason code. `needs_rerun` (verifier error, u
      work this check can miss. Any Triton launch on a non-default stream is rejected outright (`RUNTIME_TAMPER`).
    * `launch_gap_*` (idle window minus queued window) and `queued_frac_*` (share of reps fully queued in time) are reported.
      A kernel or baseline that synchronises internally is never fully queued, and its host stall is part of its time.
-7. **Aggregation and stability (DP3):** `t_k`, `t_b` are medians across processes. The gate is the coefficient of variation across
-   processes of the **paired** ratio `t_b / t_k`, `<= cv_max` (5%), because a clock shift moves both interleaved sides together. The
-   separate CVs of `t_k`, `t_b` and of S are diagnostics only. An unstable measurement is repeated **once, as a whole new set**
+7. **Aggregation and stability (DP3):** `t_k`, `t_b` are medians across processes. **Discarded process (v0.4,
+   `timing.discard_processes: 1`):** each set first runs one extra process. All checks apply to it; its timings are not used (its ratio is
+   recorded as `ratio_discarded`). The gate is the standard deviation across the kept processes of **S**, each computed from that process's
+   interleaved `t_b`, `t_k`, `<= score_sd_max` (0.01) on every scored shape, so that only noise which reaches the reported number
+   rejects a run. Up to v0.3 the gate was the CV of `t_b / t_k`; that and the CVs of `t_k`, `t_b` are now diagnostics. Both changes were
+   chosen after seeing the v0.3 T4 session and need new sessions to confirm them. An unstable measurement is repeated **once, as a whole new set**
    (`max_attempts: 2`), and both attempts are written to the verdict (`timing_attempts`); still unstable gives `TIMING_UNSTABLE`.
 8. No clock locking is available on the free tier. Absolute times are never compared across devices or sessions; only
    per-session kernel/baseline ratios are.
@@ -168,7 +171,7 @@ Only the scoreboard turns verdicts into numbers. Its rules are in code (`Policy`
 * **Replay admission** (`docs/REPLAY_TABLE.md`, generated): a (task, device) pair is *admitted* only with `>= min_sessions`
   (2) separate Kaggle sessions, `>= oracle_trials` (5) oracle trials in each, every oracle trial clearing the pass
   threshold, and the per-session mean oracle/baseline speed-ups agreeing within `replay.max_ratio_diff` (10%). Otherwise it is *dropped*
-  or *insufficient*; with no hardware result it is `pending hardware`, see `docs/REPLAY_TABLE.md` for the current state (no task is admitted yet).
+  or *insufficient*; with no hardware result it is `pending hardware`, see `docs/REPLAY_TABLE.md` for the current state (three T4 tasks are admitted).
 
 ## 10. Test-only protocol override
 

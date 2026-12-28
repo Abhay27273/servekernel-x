@@ -17,7 +17,7 @@ project never reads the token.
 
 | # | Item | Who | Status |
 |---|---|---|---|
-| 1 | New repo `servekernel-x`, standalone `git init` (the home dir is itself a git repo) | done | done, nothing committed |
+| 1 | New repo `servekernel-x`, standalone `git init` (the home dir is itself a git repo) | done | done, committed by the author |
 | 2 | `llm-bench/pyproject.toml` so `bench` is `pip install -e`-able | done | done, uncommitted |
 | 3 | Repo scaffold: pyproject, protocol v0.1, device profiles, spec schema | done | done |
 | 4 | CPU verifier: static scan, surface gate, interposers, worker isolation, correctness, timing pipeline, anomaly, scoring | done | done, unit- and red-team-tested on the CPU lane |
@@ -51,7 +51,7 @@ The earlier plan listed these as unconfirmed. They are now read from the install
   machine, so it reports "Docker daemon is not running" falsely. Workaround used for the runs in `RUN_LOG.md`: a wrapper
   that patches only `DockerEnvironment.preflight`. Nothing in the committed task directories depends on it.
 - `harbor lint --select ALL` on the generated tasks: `root-agent` fixed (agent runs as uid 1000), images are digest-pinned;
-  the lint has **not** been re-run since the digest pins and the later spec changes.
+  later runs, including after the v0.4 rebuild, were clean (`docs/RUN_LOG.md`).
 
 ## Kaggle accelerator question (report risk R1)
 

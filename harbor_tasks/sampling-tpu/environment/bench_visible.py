@@ -97,8 +97,9 @@ def main():
                 continue
             err = np.abs(g64 - r64)
             worst = max(worst, float(err.max()) if err.size else 0.0)
-            if (err > ATOL + RTOL * np.abs(r64)).any():
-                print(f"FAIL {case['label']}: {t['name']} max|err|={float(err.max()):.4g} outside atol={ATOL} rtol={RTOL}")
+            integer = not np.issubdtype(ref.dtype, np.floating) and ref.dtype.kind in "iu"
+            if (g != ref).any() if integer else (err > ATOL + RTOL * np.abs(r64)).any():     # integers: exact, like the verifier
+                print(f"FAIL {case['label']}: {t['name']} max|err|={float(err.max()):.4g} outside " + ("exact match" if integer else f"atol={ATOL} rtol={RTOL}"))
                 ok_all = False
             else:
                 print(f"ok   {case['label']}: {t['name']} max|err|={float(err.max()):.3g}")

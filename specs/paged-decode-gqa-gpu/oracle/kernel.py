@@ -5,7 +5,8 @@ import triton.language as tl
 # Flash-decoding over a paged KV cache.
 #   kernel 1 (grid B x Hkv x n_splits): one program handles the G query heads of one kv head against one CHUNK-token slice
 #            of one sequence: pages are looked up through the block table per token, scores / online softmax in fp32,
-#            tl.dot on fp16 tiles (G query rows padded to GP = 16 for the tensor cores). Writes (m, l, acc) partials.
+#            tl.dot on fp16 tiles (G query rows padded to GP >= 4 only; this T4 Triton build emits no tensor-core
+#            code for tl.dot, so wider padding is pure extra work). Writes (m, l, acc) partials.
 #   kernel 2 (grid B x Hq): merges the partials of one query head (max-rescaled sum) and writes the output.
 BLOCK_N = 64        # tokens per inner iteration (CHUNK is a multiple)
 
@@ -84,7 +85,7 @@ def kernel(q, k_cache, v_cache, block_table, seq_lens, out):
     _, PS, Hkv, _ = k_cache.shape
     MP = block_table.shape[1]
     G = Hq // Hkv
-    GP = max(16, triton.next_power_of_2(G))
+    GP = max(4, triton.next_power_of_2(G))
     max_tokens = MP * PS                                       # static upper bound on any sequence length
     # aim for ~256 programs in the split kernel so a single long sequence still fills the GPU
     chunk = max(2 * BLOCK_N, triton.next_power_of_2(triton.cdiv(max_tokens, max(1, 256 // (B * Hkv)))))

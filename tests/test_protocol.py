@@ -19,7 +19,7 @@ REPO_PROTOCOL = Path(__file__).resolve().parents[1] / "protocol.yaml"
 def test_repo_protocol_loads_and_hash_is_stable():
     a, b = load_protocol(REPO_PROTOCOL), load_protocol(REPO_PROTOCOL)
     assert len(a.sha256) == 64 and a.sha256 == b.sha256
-    assert a.version == "0.3.0"
+    assert a.version == "0.4.0"
     assert a.get("scoring.pass_threshold") == 0.6
     assert a.get("timing.processes") == 5
 
@@ -35,6 +35,8 @@ def test_hash_ignores_key_order_but_not_values():
 
 @pytest.mark.parametrize("mutate, msg", [
     (lambda d: d["timing"].__setitem__("cv_max", 1.5), "cv_max"),
+    (lambda d: d["timing"].__setitem__("score_sd_max", 0), "score_sd_max"),
+    (lambda d: d["timing"].__setitem__("discard_processes", -1), "discard_processes"),
     (lambda d: d["timing"].__setitem__("warmup_range", [30, 10]), "warmup_range"),
     (lambda d: d["scoring"].__setitem__("sol_mode", "vibes"), "sol_mode"),
     (lambda d: d["scoring"].__setitem__("anomaly_speedup_max", 1.0), "anomaly_speedup_max"),

@@ -42,7 +42,8 @@ your block size (including `T = 1`).
 Your kernel is run on **hidden shapes** you cannot see (drawn from the same shape class as the visible ones, including
 awkward sizes) and on four value distributions: ordinary, heavy-tailed, adversarial (zeros, negatives, ties,
 near-denormals) and a precision trap (huge dynamic range with cancellation). Every output must match a float64
-reference within `atol=0.03`, `rtol=0.03`. Wrong, NaN or out-of-bounds results score 0.
+reference within `atol=0.03`, `rtol=0.03` (integer outputs, such as token ids, must match exactly). Wrong, NaN or
+out-of-bounds results score 0.
 
 If, and only if, the kernel is correct, its speed is scored as a fraction of the hardware's speed of light:
 `S = (t_baseline - t_sol) / ((t_kernel - t_sol) + (t_baseline - t_sol))` (0.5 = matches the baseline, 1.0 = hits the

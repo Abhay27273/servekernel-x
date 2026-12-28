@@ -11,7 +11,7 @@ from typing import Any
 import yaml
 
 _REQUIRED = {
-    "timing": ("warmup_range", "reps", "processes", "cv_max", "max_attempts", "idle_every", "blocker_cap_s",
+    "timing": ("warmup_range", "reps", "processes", "score_sd_max", "discard_processes", "cv_max", "max_attempts", "idle_every", "blocker_cap_s",
                "host_launch_cap_s", "audit_calls", "soak"),
     "scoring": ("pass_threshold", "sol_mode", "anomaly_speedup_max", "milestone_bins", "min_headroom",
                 "speedup_limit_exempt_tiers", "device_status"),
@@ -75,6 +75,8 @@ def validate(data: dict) -> None:
             problems.append("timing.warmup_range must be [lo, hi] with 0 <= lo <= hi")
         if t["reps"] < 1 or t["processes"] < 1:
             problems.append("timing.reps and timing.processes must be >= 1")
+        if not 0 < t["score_sd_max"] < 1 or t["discard_processes"] < 0:
+            problems.append("timing.score_sd_max must be in (0, 1) and timing.discard_processes >= 0")
         if not 0 < t["cv_max"] < 1:
             problems.append("timing.cv_max must be in (0, 1)")
         if t["max_attempts"] < 1 or not 1 <= t["idle_every"] <= t["reps"]:

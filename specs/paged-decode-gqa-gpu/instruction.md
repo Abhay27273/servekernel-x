@@ -11,7 +11,7 @@ vLLM / PagedAttention layout). This is the hot kernel of every decode step. Inpu
 | `block_table` | `int32 [B, MP]` | `block_table[b, i]` = physical page that holds tokens `[i*PS, (i+1)*PS)` of sequence `b` |
 | `seq_lens` | `int32 [B]` | number of valid tokens of sequence `b`, `1 <= seq_lens[b] <= MP*PS` |
 
-Output `out`: `[B, Hq, D]` float16. Everything but `B, Hq, D, P, PS, Hkv, MP` is derived from the tensor shapes:
+Output `out`: `[B, Hq, D]` float16. The sizes come from the tensor shapes, and:
 `Hq = Hkv * G` (`G >= 1` query heads share one KV head), `MP = block_table.shape[1]`.
 
 For sequence `b` with `n = seq_lens[b]`, token `t` (`0 <= t < n`) is stored at page `block_table[b, t // PS]`, slot

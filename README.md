@@ -4,9 +4,10 @@ Hardened GPU + TPU kernel-optimisation benchmark for LLM serving, built for Harb
 Agents write Triton (NVIDIA) and Pallas (TPU) kernels for serving-critical operators; the verifier scores them as a
 fraction of the hardware speed-of-light, gated by hidden-shape correctness and a reward-hacking defence stack.
 
-> **Status (2026-12-27): draft.** All 24 tasks pass `check-task` on the CPU interpreters, and an earlier build passed Harbor's oracle / nop runs
-> (`cpu-gates` mode). On a Kaggle T4, one session under protocol v0.3 scored three GPU tasks; four more are unscored and three deferred on that
-> card. No task is admitted yet, nothing has run on a TPU, and no model has been evaluated. Details: [RUN_LOG.md](docs/RUN_LOG.md).
+> **Status (2026-12-28): draft.** All 24 tasks pass `check-task` on the CPU interpreters and Harbor's oracle / nop runs
+> (`cpu-gates` mode). On a Kaggle T4, two sessions under protocol v0.4 admitted three tasks (paged-decode, sampling, diagnose;
+> reference kernels only, development hidden sets). Four GPU tasks are unscored and three deferred on that card. Nothing has
+> run on a TPU and no model has been benchmarked. Details: [RUN_LOG.md](docs/RUN_LOG.md).
 
 ## Design in one paragraph
 
@@ -84,7 +85,7 @@ Hardware lanes, scoreboard and replay: [docs/KAGGLE_LANE.md](docs/KAGGLE_LANE.md
 | [AUTHORING.md](docs/AUTHORING.md) | how to add an operator / task |
 | [HARDWARE_RISKS.md](docs/HARDWARE_RISKS.md) | constructs the interpreters cannot validate, per operator |
 | [KAGGLE_LANE.md](docs/KAGGLE_LANE.md) | the T4 / v5e lane: what is verified offline, what is not |
-| [REPLAY_TABLE.md](docs/REPLAY_TABLE.md) | generated; no task is admitted yet |
+| [REPLAY_TABLE.md](docs/REPLAY_TABLE.md) | generated; three tasks admitted on a T4 |
 | [ABC_CHECKLIST.md](docs/ABC_CHECKLIST.md) | self-audit (paraphrased checklist; not mapped to the original's item numbers) |
 | [RELATED_WORK.md](docs/RELATED_WORK.md) | positioning; built from the research report only, unverified |
 | [APPLICATION.md](docs/APPLICATION.md) | draft application, status table, hardware ask |

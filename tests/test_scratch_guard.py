@@ -32,7 +32,7 @@ from servekernel.verify.run import (
 ROOT = Path(__file__).resolve().parents[1]
 PROTO = load_protocol(ROOT / "protocol.yaml")
 TARGET = "rmsnorm-residual-gpu"
-OVERRIDE = {"reps": 6, "processes": 1, "warmup_range": [2, 2], "cv_max": 1e9}
+OVERRIDE = {"reps": 6, "processes": 1, "warmup_range": [2, 2], "discard_processes": 0, "score_sd_max": 1.0}
 Usage = namedtuple("Usage", "total used free")
 
 

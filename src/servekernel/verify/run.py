@@ -35,7 +35,7 @@ from ..ops import materialize
 from ..protocol import Protocol
 from ..provenance import collect_provenance
 from ..shapes.sampler import build_hidden, over_cap_cases
-from ..sol import sol_score, sol_seconds
+from ..sol import sol_seconds
 from ..task import Task, check_device_matches
 from .core import Gate, GateResult, ReasonCode, Verdict, run_gates
 from .correctness import compare_case
@@ -48,7 +48,7 @@ from .gates import (
     threshold_gate,
     unscored_gate,
 )
-from .timing import aggregate_shape, cv, process_estimate
+from .timing import aggregate_shape, process_estimate
 
 DEV_SEED = "servekernel-dev-hidden-seed"          # used ONLY when no private hidden set is supplied
 VISIBLE_SEED_BASE = 1000
@@ -427,12 +427,13 @@ def verify_submission(task: Task, kernel_path: str | Path, protocol: Protocol, c
                 tp.update(cfg.timing_override)
                 ctx["measurements"]["protocol_overridden"] = dict(cfg.timing_override)
             flush = 2 * (device.l2_bytes or 0) if tp["flush_l2"] and task.framework == "torch" else 0
-            n_proc = int(tp["processes"])
+            n_proc, n_drop = int(tp["processes"]), int(tp["discard_processes"])
 
             def measure(attempt: int) -> tuple:
                 """One complete set of fresh processes -> (their results, None) or (None, failure)."""
                 procs: list[dict] = []
-                for p in range(attempt * n_proc, (attempt + 1) * n_proc):
+                # the first n_drop processes of a set pass through every check; only their timings are left out
+                for p in range(attempt * (n_proc + n_drop), (attempt + 1) * (n_proc + n_drop)):
                     job = base_job("timing")
                     job["baseline_path"] = str(scratch / "baseline.py")
                     job["cases"] = wcases
@@ -485,22 +486,25 @@ def verify_submission(task: Task, kernel_path: str | Path, protocol: Protocol, c
                 rows, unstable = [], []
                 for i, wc in enumerate(wcases):
                     per = [{**next(x for x in r["cases"] if x["id"] == wc["id"]), "overhead_s": r["launch_overhead_s"]}
-                           for r in procs]
-                    st = aggregate_shape(per, tp["cv_max"], tp["host_launch_cap_s"])
+                           for r in procs[n_drop:]]
+                    dropped = [{**next(x for x in r["cases"] if x["id"] == wc["id"]), "overhead_s": r["launch_overhead_s"]}
+                               for r in procs[:n_drop]]
                     t_sol = sol_seconds(spec.sol, wc["shape"], dtype, device, mode=protocol.get("scoring.sol_mode"))
+                    st = aggregate_shape(per, t_sol, tp["score_sd_max"], tp["host_launch_cap_s"])
                     scored = st.t_b >= protocol.get("scoring.min_headroom") * t_sol
                     row = {"shape": wc["shape"], "t_sol": t_sol, "headroom": st.t_b / t_sol, "scored": scored,
                            **{k: list(x) if isinstance(x, tuple) else x for k, x in asdict(st).items()}}
                     with contextlib.suppress(DeviceError):   # context only, never scored: share of the MEASURED roofline
                         row["frac_measured_roofline"] = sol_seconds(spec.sol, wc["shape"], dtype, device,
                                                                     mode="measured") / st.t_k
-                    s_p = [sol_score(b_, k_, t_sol) for k_, b_ in zip(st.t_k_by_process, st.t_b_by_process, strict=True)
-                           if b_ > t_sol]
                     row["smi_by_process"] = [x.get("smi") for x in per]
-                    row["cv_S"] = cv(s_p) if len(s_p) == len(procs) else None
+                    if dropped:            # recorded so that the effect of discarding stays visible; never used for t or S
+                        row["ratio_discarded"] = list(aggregate_shape(dropped, t_sol, tp["score_sd_max"],
+                                                                      tp["host_launch_cap_s"]).ratio_by_process)
                     rows.append(row)
                     if scored and not st.stable:
-                        unstable.append(f"shape{i}: cv_ratio={st.cv_ratio:.3f} > {tp['cv_max']} "
+                        spread = "undefined" if st.sd_S is None else f"{st.sd_S:.4f}"
+                        unstable.append(f"shape{i}: sd_S={spread} > {tp['score_sd_max']} "
                                         f"(cv_k={st.cv_k:.3f} cv_b={st.cv_b:.3f})")
                 return rows, unstable
 

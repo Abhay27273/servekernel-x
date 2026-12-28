@@ -106,8 +106,8 @@ CLI reads its own credentials.
   agents, one agent per session.
 * With internet disabled the session cannot `pip install` anything: the bundle needs numpy, PyYAML, ml_dtypes, Jinja2 and the
   framework already present on Kaggle's image. If one is missing the runner fails loudly at import. The T4 image had all of them on 2026-12-24.
-* Kaggle exposes no clock locking or admin. Noise control is interleaved A/B timing, five fresh processes, and a CV gate
-  on the paired ratio t_b/t_k (protocol `timing.cv_max`), plus the replay rule below.
+* Kaggle exposes no clock locking or admin. Noise control is interleaved A/B timing, five fresh processes after one discarded, and a gate
+  on the spread of S across them (protocol `timing.score_sd_max`), plus the replay rule below.
 * "Two machines" for replay means two **separate notebook sessions**, not two different hardware units.
 * Weekly quota on this account is 30 GPU h and 20 TPU h, read with `servekernel kaggle quota` on 2026-12-22.
 

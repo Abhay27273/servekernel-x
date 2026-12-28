@@ -75,6 +75,30 @@ set has nothing to time. Fix: `full` mode now refuses such a hidden set immediat
 servekernel-dev-hidden-seed` produces a development set (flagged `dev: true`, so every verdict and table still says "dev-seed,
 NOT a release hidden set") with simulated-trace timing shapes on the trusted side. `tests/test_dev_hidden.py`.
 
+### 2026-12-28: K-GPU, protocol v0.4.0, two verify sessions (`servekernel-v04-run-1`, `-run-2`)
+
+```
+lane: K-GPU
+accelerator + count: 2 x Tesla T4
+software: torch 2.11.0+cu130, triton 3.6.0
+protocol sha256: 59a68a98...
+hidden sets: development seed
+per session: 5 oracle trials each of paged-decode-gqa-gpu, sampling-gpu, diagnose-uncoalesced-triton; 7 red-team kernels
+elapsed: 8341 s, 8274 s
+```
+
+| task | passed | S, session 1 | S, session 2 | max spread of S (1 / 2) | speed-up difference |
+|---|---|---|---|---|---|
+| paged-decode-gqa-gpu | 10 / 10 | 0.742-0.745 | 0.750-0.753 | 0.0099 / 0.0059 | 3.8% |
+| sampling-gpu | 10 / 10 | 0.735-0.737 | 0.739-0.740 | 0.0055 / 0.0042 | 1.9% |
+| diagnose-uncoalesced-triton | 10 / 10 | 0.972 | 0.971-0.972 | 0.0034 / 0.0031 | 0.7% |
+
+All three are admitted (`docs/REPLAY_TABLE.md`). Six attacks rejected and the control accepted in each session. Paged-decode was 0.601-0.610 under
+v0.3 and is 0.742-0.753 with the padding change; the two runs also differ in the other v0.4 changes, so the gain is not isolated to padding.
+The discarded first process differs most from the median; the first kept one still differs more than later ones (paged-decode session 1: mean
+3.5% against 0.9%). The code was identical between sessions apart from agent-facing instruction and visible-bench text. Raw: `out/v04/run1/`,
+`out/v04/run2/` (git-ignored).
+
 ## L-CPU sessions
 
 ### 2026-12-22: K-GPU verify, third attempt (`t4-verify-3b`): the first measured timing and S
@@ -568,6 +592,29 @@ only. Raw: `out/t4-v03-1b/output/` (git-ignored). Five trials each of the scored
 
 This is the first hardware evidence for the launch hook, the wall-clock check and the recorded calls in the timing loop. One run each, on one target task.
 
+### 2026-12-28: protocol v0.4.0
+
+Three changes, chosen after seeing the v0.3 T4 session: the timing gate is the standard deviation of S across processes (limit 0.01) instead of the CV
+of the baseline/kernel ratio; one discarded process runs first in every timing set; and the paged-decode reference kernel pads its query rows to 4
+instead of 16. The last is motivated by the 2026-12-22 `tl.dot` probe (no tensor-core instructions on this T4, so padding is extra fp32 work); its
+effect is unmeasured until a T4 session says otherwise. **Every v0.3 result is invalid under v0.4.**
+
+### 2026-12-28: model dry run on the three T4-scored tasks (Groq free tier, CPU interpreter)
+
+Not a benchmark result: `cpu-gates`, public dev seed, one sample per model and task, no timing. `openai/gpt-oss-120b`, `openai/gpt-oss-20b` and
+`qwen/qwen3.8-27b` got only the agent-visible files. First attempts passed: 2 of 9 (both diagnose). Repairs passed: 0 of 5 (one more was not sent, over the
+per-minute token limit). Failures were Triton coding or logic errors, plus one refusal. Reference solutions passed and stubs were rejected under the same setup.
+Reading the task material turned up defects, now fixed: the visible bench compared integer outputs with a float tolerance and pre-filled them with 0; the
+diagnose instructions described the wrong baseline and warned against the speed-up the task asks for; host-side rules and the Triton version were not stated.
+`profile_summary.txt` makes the diagnosis very easy (every diagnose reply named it); that is not changed. Raw: `out/v04/pilot-dry/` (git-ignored).
+
+### 2026-12-28: Harbor oracle and nop on all 24 tasks, protocol v0.4.0, `cpu-gates`
+
+48 trials (one per task and agent): the reference solution passed on 24 of 24 and the unchanged stub was rejected on 24 of 24, all under protocol
+sha256 `59a68a98...`, public dev seed. As before, only the `FROM` line was swapped to the local proxy-CA image and only Harbor's Docker preflight was
+skipped. Gate-level only: no timing. These ran on the tasks built before the instruction and visible-bench fixes of the same day; those fixes do not
+touch the verifier, and these trials were not repeated after them.
+
 ## Failure log (publish this too)
 
 | Date | Lane | Task / component | What happened | Root cause | Fix / workaround |
@@ -598,5 +645,5 @@ This is the first hardware evidence for the launch hook, the wall-clock check an
 | 2026-12-22 | verifier | diagnose-uncoalesced-triton, K-GPU | `TIMING_UNSTABLE`: baseline CV 12.6% / 64.9% across 3 fresh processes | Not known: per-process times were not kept | Timing rows now keep per-process times; a re-run is needed before deciding whether the task or the baseline is at fault |
 | 2026-12-23 | verifier | **operation identity** | Five kernels that did no Triton / Pallas work scored 1.0 | Both interposers trusted operation names, and the torch recorder could be switched off | Match by object, fingerprint implementations and lowering rules, profiler cross-check, run exactly the scanned program, stricter static scan |
 | 2026-12-23 | hacker-fixer | rate limits | The first gpt-oss-20b run produced one kernel in 18 requests | Prompt plus reply budget exceeded the per-minute limit; hidden reasoning used up the reply | Shrink the reply budget to fit, low reasoning effort, longer retries |
-| 2026-12-24 | verifier | diagnose-uncoalesced-triton, T4, v0.3 | 1 of 5 oracle trials `TIMING_UNSTABLE` | The gate measures noise of the baseline/kernel ratio, not of S; the slow baseline is noisy | Open: proposed for the next protocol version (judge the spread of S) |
-| 2026-12-24 | verifier | GPU warm-up, T4, v0.3 | The first timing process still differs from the rest | A 60 s cap and a 1 C temperature rule do not reach the state the card has after a full timing set | Open: proposed for the next protocol version (one discarded process) |
+| 2026-12-24 | verifier | diagnose-uncoalesced-triton, T4, v0.3 | 1 of 5 oracle trials `TIMING_UNSTABLE` | The gate measures noise of the baseline/kernel ratio, not of S; the slow baseline is noisy | v0.4: judge the spread of S; 10 of 10 diagnose trials passed in two sessions |
+| 2026-12-24 | verifier | GPU warm-up, T4, v0.3 | The first timing process still differs from the rest | A 60 s cap and a 1 C temperature rule do not reach the state the card has after a full timing set | v0.4: one discarded process; smaller but still present in the first kept process |

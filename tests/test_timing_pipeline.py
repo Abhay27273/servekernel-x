@@ -31,7 +31,7 @@ def _proto(**scoring):
 
 PROTO = _proto(device_status={})            # the protocol does not score the target task on a T4; most tests here need a score
 TARGET = "rmsnorm-residual-gpu"
-OVERRIDE = {"reps": 12, "processes": 1, "warmup_range": [3, 3], "cv_max": 1e9}
+OVERRIDE = {"reps": 12, "processes": 1, "discard_processes": 0, "warmup_range": [3, 3], "score_sd_max": 1.0}
 
 pytestmark = pytest.mark.redteam
 
@@ -124,11 +124,12 @@ def _with(tiny_hidden, proto=PROTO, **override):
 
 
 def test_unstable_timing_repeats_the_whole_set_once_and_reports_both_attempts(tiny_hidden):
-    v = _with(tiny_hidden, processes=2, cv_max=1e-12)
+    v = _with(tiny_hidden, processes=2, discard_processes=1, score_sd_max=1e-12)
     assert v.reason == ReasonCode.TIMING_UNSTABLE and v.needs_rerun and not v.quarantine
     att = v.data["timing_attempts"]
     assert len(att) == 2 and all(a["unstable"] for a in att)
-    assert all(len(r["t_k_by_process"]) == 2 for a in att for r in a["timing_shapes"])
+    assert all(len(r["t_k_by_process"]) == 2 for a in att for r in a["timing_shapes"])          # the discarded one is not used
+    assert all(len(r["ratio_discarded"]) == 1 for a in att for r in a["timing_shapes"])
 
 
 def test_shapes_without_headroom_are_reported_but_not_scored(tiny_hidden):

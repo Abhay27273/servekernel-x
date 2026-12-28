@@ -1,14 +1,16 @@
 # Frozen measurement protocol ("protocol as code", per AutoTuneBench).
 # The SHA-256 of this file's parsed content is stamped on every result; ingest rejects mismatches.
 # Change a value => bump protocol_version AND expect every previous result to be invalid.
-protocol_version: "0.3.0"
+protocol_version: "0.4.0"
 status: draft            # draft until Week 1 exit gate G1, then "frozen"
 
 timing:
   warmup_range: [10, 25]     # warmup iterations drawn at random per process (defeats warmup-count tricks)
   reps: 100                  # timed repetitions per process
   processes: 5               # fresh interpreter per process
-  cv_max: 0.05               # reject if the cross-process CV of the PAIRED ratio t_b/t_k exceeds this (DP3)
+  score_sd_max: 0.01         # reject if the standard deviation of S across the processes exceeds this on a scored shape (DP3)
+  cv_max: 0.05               # calibration runs only: cross-session CV limit. Verification uses score_sd_max
+  discard_processes: 1       # extra processes run first in every set: all checks apply, their timings are not used
   max_attempts: 2            # an unstable measurement is repeated once as a whole; both attempts are reported
   idle_every: 5              # every Nth rep also runs once on an idle GPU for the wall-clock stream-escape check
   blocker_cap_s: 5.0e-3      # longest filler enqueued ahead of a timed call (hides host launch latency, not GPU work)

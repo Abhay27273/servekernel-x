@@ -15,8 +15,8 @@ keywords = ["kernel", "pallas", "ragged-prefill-attn", "llm-serving", "T2"]
 difficulty = "hard"
 category = "kernel-optimization"
 tags = ["pallas", "tpu", "T2", "ragged-prefill-attn"]
-protocol_version = "0.3.0"
-protocol_sha256 = "ed860a0f162da3b6949ad427f5112b4a67dc00511f5c5c40a622a07ac09b5016"
+protocol_version = "0.4.0"
+protocol_sha256 = "59a68a98e421cff468039b2e684f207df7b15c72ca0452327d2c683d39965d69"
 profile = "cpu-gates"
 canary = false
 

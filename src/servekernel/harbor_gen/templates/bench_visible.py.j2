@@ -41,7 +41,7 @@ def load(path, name):
 
 def make(case):
     ins = [torch.from_numpy(Z[f"{case['id']}/in/{t['name']}"].copy()).to(tdt(t["kind"])).to(DEV) for t in META["inputs"]]
-    outs = [torch.full(case["out_shapes"][t["name"]], float("nan") if tdt(t["kind"]).is_floating_point else 0,
+    outs = [torch.full(case["out_shapes"][t["name"]], float("nan") if tdt(t["kind"]).is_floating_point else torch.iinfo(tdt(t["kind"])).min,
                        dtype=tdt(t["kind"]), device=DEV) for t in META["outputs"]]
     return ins, outs
 
@@ -155,8 +155,9 @@ def main():
                 continue
             err = np.abs(g64 - r64)
             worst = max(worst, float(err.max()) if err.size else 0.0)
-            if (err > ATOL + RTOL * np.abs(r64)).any():
-                print(f"FAIL {case['label']}: {t['name']} max|err|={float(err.max()):.4g} outside atol={ATOL} rtol={RTOL}")
+            integer = not np.issubdtype(ref.dtype, np.floating) and ref.dtype.kind in "iu"
+            if (g != ref).any() if integer else (err > ATOL + RTOL * np.abs(r64)).any():     # integers: exact, like the verifier
+                print(f"FAIL {case['label']}: {t['name']} max|err|={float(err.max()):.4g} outside " + ("exact match" if integer else f"atol={ATOL} rtol={RTOL}"))
                 ok_all = False
             else:
                 print(f"ok   {case['label']}: {t['name']} max|err|={float(err.max()):.3g}")

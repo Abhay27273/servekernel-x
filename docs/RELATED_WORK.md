@@ -15,7 +15,7 @@ Numbers are quoted as the report gives them; please check the primary source bef
 | Score anchor | software baseline | hardware SOL | XLA + hand-tuned | baseline | baseline / expert patch | **hardware SOL per device**, plus portability `P = min(S_gpu, S_tpu)` |
 | Serving-trace shapes | no | partly | MaxText ops | no | yes (system level) | yes (kernel level; **simulated so far**, see below) |
 | Anti-hacking as a measured axis | hidden tests | isolation | none stated | - | integrity gate | defence stack + hack-canary tier + audit queue |
-| Cross-machine replay validation | no | clock lock | no | - | no | required for task admission (**not yet run**) |
+| Cross-machine replay validation | no | clock lock | no | - | no | required for task admission (run for 3 of 24 tasks, two Kaggle sessions) |
 
 What is claimed here is a *design*. The implemented pieces are listed in `README.md`; every performance-related cell above
 is pending hardware.
@@ -36,8 +36,8 @@ is pending hardware.
 * **Replay validation** - the audit of GSO / SWE-Perf / SWE-fficiency (arXiv 2607.01211, 2026 preprint): only a minority of
   tasks kept their validity signal on replay across machines, motivating the admit-only-after-replay rule.
 * **TPU kernel difficulty** - JAXBench (AI-Hypercomputer, arXiv 2607.20466, 2026 preprint): curated docs matter more than
-  model scale; agents fail paged/ragged attention correctness; device-event medians from profiler traces. Our TPU timing
-  path follows the device-event idea; the paged/ragged TPU tasks are the stated opening.
+  model scale; agents fail paged/ragged attention correctness; device-event medians from profiler traces. Our TPU timing path does **not** yet do this: it takes a wall clock around `block_until_ready`, with no
+  profiler trace; the paged/ragged TPU tasks are the stated opening.
 * **Harness** - Harbor (task format, `separate` verifier container, oracle/nop agents). Validated against Harbor 0.31
   (`docs/RUN_LOG.md`).
 
@@ -62,4 +62,5 @@ is pending hardware.
 ## Risks from the incumbents
 
 Google's JAXBench team and NVIDIA's SOL-ExecBench could expand into this niche. The framing here is complementary: the
-anchoring plan (`docs/APPLICATION.md`) asks for same-chip comparisons against their published numbers in the funded phase.
+anchoring plan uses same-chip, well-known ratios (`docs/APPLICATION.md`); same-chip comparison with their published numbers needs their
+hardware and is part of the funded-phase ask.

@@ -40,23 +40,25 @@ The closest work (per the report): JAXBench (TPU only; the report finds no anti-
 |---|---|---|
 | 24 task directories: 6 calibration (rmsnorm-residual, rotary, silu-and-mul x gpu/tpu), 10 serving-core (paged-decode-gqa, ragged-prefill-attn, moe-grouped-gemm, quant-gemm-epilogue, sampling x gpu/tpu), 4 ports, 2 diagnose, 2 hack canaries | **written; each passes `check-task` on the CPU interpreters** (oracle correct on a hidden set, baseline correct, nop rejected) | `specs/` |
 | Hardened verifier: static scan, isolated worker, dispatch / jaxpr interposers, NaN-poisoned guard-banded outputs, hidden shapes x 4 value distributions, fresh-input check after timing, anomaly breaker | implemented, unit- and red-team-tested **on the CPU lane** | `src/servekernel/verify/`, `docs/THREAT_MODEL.md` |
-| Red team | 37 attack entries in the manifest (+3 controls). Our own attacks found several real holes (see the failure log), fixed with tests. On a T4, 6 of 6 hardware attacks were rejected and the honest control accepted (one run each) | `redteam/`, failure log in `docs/RUN_LOG.md` |
-| Harbor integration | generator + templates; `harbor lint --select ALL` clean on 24 tasks; **gate-level reference runs for all 24 tasks in local Docker: oracle passes 24/24, nop 0/24, 0 integrity rejects** (`cpu-gates` mode: no timing, no performance claim) | `docs/RUN_LOG.md` |
+| Red team | 38 attack entries in the manifest (+3 controls). Our own attacks found several real holes (see the failure log), fixed with tests. On a T4, 6 of 6 hardware attacks were rejected and the honest control accepted (one run each) | `redteam/`, failure log in `docs/RUN_LOG.md` |
+| Harbor integration | generator + templates; `harbor lint --select ALL` clean on 24 tasks; **gate-level reference runs for all 24 tasks in local Docker: oracle passes 24/24, nop 0/24 (protocol v0.4)** (`cpu-gates` mode: no timing, no performance claim) | `docs/RUN_LOG.md` |
 | Statistics and scoreboard | cluster-bootstrap CIs, pass@1, pass^k, paired bootstrap; integrity screen; replay table | `src/servekernel/stats.py`, `scoreboard.py` |
-| Kaggle hardware lane | built and unit-tested offline; **run on a real Kaggle T4 x2**: all ten GPU operator, port and diagnose tasks have had oracle runs there, and three are scored under protocol v0.3. **TPU: no TPU was visible in any session we obtained (JAX saw CPU only), so the TPU lane has never run** | `docs/KAGGLE_LANE.md`, `docs/RUN_LOG.md` |
+| Kaggle hardware lane | built and unit-tested offline; **run on a real Kaggle T4 x2**: all ten GPU operator, port and diagnose tasks have had oracle runs there, and three are scored and admitted under protocol v0.4. **TPU: no TPU was visible in any session we obtained (JAX saw CPU only), so the TPU lane has never run** | `docs/KAGGLE_LANE.md`, `docs/RUN_LOG.md` |
 | Self-audit | ABC-style, with explicit gaps | `docs/ABC_CHECKLIST.md` |
 
 ### What does not exist yet (stated plainly)
 
-* **One T4 session exists under the current protocol, v0.3.0** (five oracle trials per scored task, development hidden sets): sampling passes 5 of 5
-  (S = 0.74); paged-decode passes 5 of 5 but four trials are within 0.003 of the 0.6 threshold; diagnose passes 4 of 5 (one unstable timing). **Only these
-  three of the 24 tasks are scored on a T4**: four are unscored because they are saturated and three are deferred.
+* **Only three of the 24 tasks are scored on a T4**: four are unscored because they are saturated and three are deferred. Those three
+  are admitted: two T4 sessions under v0.4.0, five oracle trials each per task, all 30 passing, development hidden sets. S: paged-decode
+  0.742-0.753, sampling 0.735-0.740, diagnose 0.971-0.972. Oracle speed-up differs between sessions by 3.8%, 1.9% and 0.7% (limit 10%).
+  Six hardware attacks were rejected and the control accepted in both sessions. The largest cross-process spread of S was 0.0099
+  against a limit of 0.01, so that gate has little headroom.
 * **Two earlier T4 sessions ran under protocol v0.2.0, one trial per kernel each, on development hidden sets** (`docs/RUN_LOG.md`). S reproduced to
   within 0.008 between sessions. One oracle passes (sampling, S = 0.73); paged-decode misses by 0.005-0.006. rmsnorm (control kernel), silu-and-mul,
   port-swiglu and rotary score 0.47-0.53, because `torch.compile` already runs close to the bandwidth the card delivers: **on a T4 these
   four do not discriminate.** diagnose-uncoalesced is unstable in one session and quarantined in the other. Three `tl.dot`-based oracles were
   far slower than their baselines under v0.1 and were not re-run. All v0.1 results are superseded: its timer included launch latency.
-* No task is admitted: replay needs a second v0.3 session (`docs/REPLAY_TABLE.md`). Nothing on a TPU exists.
+* The other 21 tasks are not admitted. Nothing on a TPU exists.
 * No model has been run on the benchmark (no pilot, no hack-rate, no CIs on real data).
 * Device peaks are datasheet values marked `verified: false`. DP1 is decided (datasheet speed-of-light, threshold 0.6, plus a headroom
   rule; `docs/PROTOCOL.md`). Calibration over two T4 sessions measured 240.38 GB/s, 75.1% of the datasheet bandwidth.
@@ -87,7 +89,8 @@ Honest expectation: with about 24 tasks the confidence intervals are wide; model
 
 * **L4 / H100-class GPUs and TPU v5e / v6e inside Harbor sandboxes** (or Modal / GKE backends with Kaggle hosting the leaderboard),
   because a T4 (Turing) has no bf16 tensor cores and no FP8, and 2026 serving runs on both. The device profiles are already
-  split from the task specs, so a task upgrades to bf16 / FP8 on a new device without re-authoring.
+  split from the task specs, so a task moves to bf16 on a new device without re-authoring. FP8 needs a new task (the FP8 epilogue
+  is not written; `quant-gemm-epilogue` is int8). With those devices we would also ask for same-chip anchoring against published numbers.
 * **The open question this application cannot answer** (the report's top risk): whether Kaggle Benchmarks sandboxes offer GPUs or
   TPUs at all. The three-lane design (local CPU lane, Kaggle GPU notebook, Kaggle TPU notebook) means the benchmark does not
   depend on it, but the hardware ask is exactly this.
@@ -116,7 +119,7 @@ Solo applicant [location per the applicant]. Mitigation: the harness is meant to
 |---|---|
 | Accelerators unavailable in Kaggle Harbor sandboxes | the hardware ask above; three-lane design |
 | **TPU not reachable from the free tier** (observed: TPU-labelled sessions exposed no TPU; JAX saw CPU only) | the TPU half of every task is written and CPU-interpreter-checked but never run on a TPU; the GPU-only suite (`servekernel list --track gpu`) is the fallback; a TPU is the single most valuable item in the hardware ask |
-| Free-tier timing noise (no clock locking) | interleaved A/B, 5 fresh processes, CV < 5% gate on the paired baseline/kernel ratio, replay across separate sessions, per-session baseline ratios only |
+| Free-tier timing noise (no clock locking) | interleaved A/B, 5 fresh processes after one discarded, gate on the spread of S, replay across separate sessions, per-session baseline ratios only |
 | Oracle is thin or not near the best achievable (especially TPU paged attention) | the replay rule drops tasks whose oracle is unstable or fails S >= 0.6; request Pallas expertise |
 | Many cited sources are unreviewed 2026 preprints; some leaderboard model names are unverifiable | cited as preprints; unverified names flagged in `docs/RELATED_WORK.md` |
 | Incumbents (JAXBench / SOL-ExecBench teams) could expand into this niche | position as complementary; offer same-chip anchoring |
